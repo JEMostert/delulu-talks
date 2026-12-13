@@ -1,7 +1,6 @@
-//! The speech engines of `delulu-engine stt`: Whisper large-v3-turbo through whisper.cpp
-//! and Parakeet Ultra through transcribe.cpp (`delulu-transcribe`), both on the
-//! engine's one ggml. One model at a time; the role (`super`) drives it from the
-//! worker protocol.
+//! Whisper runs through whisper.cpp. Parakeet Ultra and Cohere Transcribe 2
+//! run through transcribe.cpp. All three use a single ggml build, with one
+//! model loaded at a time by the speech worker.
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -67,6 +66,10 @@ enum Inner {
         vad: Option<vad::Vad>,
     },
     Parakeet(delulu_transcribe::Ultra),
+    Cohere {
+        model: delulu_transcribe::Cohere,
+        vad: Option<vad::Vad>,
+    },
 }
 
 fn threads() -> usize {
@@ -259,6 +262,14 @@ impl Engine {
         let (inner, backend) = match info.engine {
             EngineKind::Whisper => load_whisper(path)?,
             EngineKind::Parakeet => load_parakeet(path)?,
+            EngineKind::Cohere => load_native("Cohere", |gpu| {
+                let mut model = delulu_transcribe::Cohere::load(path, gpu, threads())?;
+                model.transcribe(&warmup_noise(), None, || false)?;
+                Ok(Inner::Cohere {
+                    model,
+                    vad: load_detector(),
+                })
+            })?,
             other => {
                 return Err(SttError::Model(format!(
                     "{id} is a {} model, not speech",
@@ -271,7 +282,7 @@ impl Engine {
     pub fn backend(&self) -> String {
         self.backend.clone()
     }
-    /// Whisper reads context text. Parakeet only sees the vocabulary phrases.
+    /// Whisper reads context, Parakeet reads phrases, Cohere only takes a language hint.
     pub fn transcribe(
         &mut self,
         samples: &[f32],
@@ -310,16 +321,7 @@ impl Engine {
                 };
                 let (mut pieces, language) =
                     whisper_pieces(state, samples, code, &allowed, prompt)?;
-                let speech = speech.and_then(|handle| {
-                    handle
-                        .join()
-                        .unwrap_or_else(|_| {
-                            Err(SttError::Inference("speech detection panicked".into()))
-                        })
-                        // Better a typed noise than a lost dictation.
-                        .inspect_err(|e| log::warn!("stt: {e}; keeping the text"))
-                        .ok()
-                });
+                let speech = finish_detection(speech);
                 if speech.as_ref().is_some_and(Vec::is_empty) {
                     // Nobody spoke: whatever Whisper wrote is invented.
                     return Ok((String::new(), language));
@@ -345,6 +347,24 @@ impl Engine {
                     .filter(|t| !punctuation_only(t))
                     .collect();
                 Ok((texts.join(" "), language))
+            })?,
+            Inner::Cohere { model, vad } => std::thread::scope(|scope| {
+                // In auto mode, even clicks or breathing can turn into sentences.
+                let speech = vad.as_mut().map(|vad| scope.spawn(|| vad.speech(samples)));
+                let hint = delulu_stt::cohere_hint(language);
+                let text = model
+                    .transcribe(samples, hint, cancelled)
+                    .map_err(|e| SttError::Inference(e.to_string()))?
+                    .trim()
+                    .to_owned();
+                if finish_detection(speech).is_some_and(|spans| spans.is_empty()) {
+                    return Ok((String::new(), hint.unwrap_or("auto").to_owned()));
+                }
+                let language = hint
+                    .or_else(|| delulu_stt::guess_cohere_language(&text))
+                    .unwrap_or("auto")
+                    .to_owned();
+                Ok::<_, SttError>((text, language))
             })?,
             Inner::Parakeet(model) => {
                 let vocabulary = prompt.map_or(&[][..], |p| p.vocabulary.as_slice());
@@ -376,6 +396,28 @@ impl Engine {
     }
 }
 
+fn load_detector() -> Option<vad::Vad> {
+    vad::Vad::load()
+        .and_then(|mut vad| vad.speech(&warmup_noise()).map(|_| vad))
+        .inspect_err(|e| log::warn!("stt: {e}; every recording will be decoded"))
+        .ok()
+}
+
+type Speech = Vec<std::ops::Range<f32>>;
+
+fn finish_detection(
+    speech: Option<std::thread::ScopedJoinHandle<'_, Result<Speech, SttError>>>,
+) -> Option<Speech> {
+    speech.and_then(|handle| {
+        handle
+            .join()
+            .unwrap_or_else(|_| Err(SttError::Inference("speech detection panicked".into())))
+            // Better a typed noise than a lost dictation.
+            .inspect_err(|e| log::warn!("stt: {e}; keeping the text"))
+            .ok()
+    })
+}
+
 fn load_whisper(path: &Path) -> Result<(Inner, String), SttError> {
     let name = path
         .to_str()
@@ -391,10 +433,7 @@ fn load_whisper(path: &Path) -> Result<(Inner, String), SttError> {
     state
         .full(params("auto", None), &warmup_noise())
         .map_err(|e| SttError::Inference(e.to_string()))?;
-    let vad = vad::Vad::load()
-        .and_then(|mut vad| vad.speech(&warmup_noise()).map(|_| vad))
-        .inspect_err(|e| log::warn!("stt: {e}; every recording will be decoded"))
-        .ok();
+    let vad = load_detector();
     Ok((
         Inner::Whisper {
             context,
@@ -418,22 +457,29 @@ fn load_parakeet(path: &Path) -> Result<(Inner, String), SttError> {
     } else {
         path.to_path_buf()
     };
-    let gpu = backend_name();
-    let warm = |gpu: bool| {
+    load_native("Parakeet", |gpu| {
         let mut model = delulu_transcribe::Ultra::load(&file, gpu, threads())?;
         model.transcribe(&warmup_noise(), &[], || false)?;
-        Ok::<_, delulu_transcribe::Error>(model)
-    };
+        Ok(Inner::Parakeet(model))
+    })
+}
+
+/// Exercise a complete decode before declaring the GPU backend ready.
+fn load_native(
+    name: &str,
+    warm: impl Fn(bool) -> Result<Inner, delulu_transcribe::Error>,
+) -> Result<(Inner, String), SttError> {
+    let gpu = backend_name();
     if gpu != "CPU" {
         match warm(true) {
-            Ok(model) => return Ok((Inner::Parakeet(model), gpu)),
+            Ok(model) => return Ok((model, gpu)),
             Err(e) => {
-                log::warn!("stt: Parakeet on the graphics card failed ({e}); using the processor")
+                log::warn!("stt: {name} on the graphics card failed ({e}); using the processor")
             }
         }
     }
     let model = warm(false).map_err(|e| SttError::Model(e.to_string()))?;
-    Ok((Inner::Parakeet(model), "CPU".to_string()))
+    Ok((model, "CPU".to_string()))
 }
 
 /// The most probable allowed language, from the same detection pass Whisper's own
