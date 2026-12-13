@@ -55,6 +55,9 @@ handy-computer) at `275cd50` (v0.4.2) that its library needs: `CMakeLists.txt`,
 
 The vendor script takes only `src/arch/cohere_v2/` from
 [v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/cohere_v2).
+Its generated `unicode_data.inc` includes Unicode character data.
+See the [Unicode notice](UNICODE-LICENSE.txt) from [Unicode, Inc.](https://www.unicode.org/license.txt).
+
 The patch registers the family for both Transcribe 2 and Nano, combines
 header and weight loading into the v0.4.2 loader and requests verbatim
 text directly because v0.4.2 has no transcript style option. It also
