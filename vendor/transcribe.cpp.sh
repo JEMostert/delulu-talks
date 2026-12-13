@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Vendored transcribe.cpp: the upstream files the library needs (no ggml, tests,
-# examples or bindings), plus transcribe.cpp.patch (build against delulu-engine's
-# ggml, see vendor/README.md).
+# Vendored transcribe.cpp: the upstream files the library needs (no ggml,
+# examples or bindings), plus transcribe.cpp.patch (shared ggml, Parakeet
+# phrase boosting and its unit test, see crates/transcribe/README.md).
 #
 #   vendor/transcribe.cpp.sh verify    upstream REV + patch == vendor/transcribe.cpp
+#   vendor/transcribe.cpp.sh test      run the native phrase boosting test
 #   vendor/transcribe.cpp.sh diff      write the patch again from vendor/transcribe.cpp
 #
 # After an upgrade: set REV, re-apply the patch, compare ggml/UPSTREAM's sha with the
@@ -25,6 +26,13 @@ upstream() {
 }
 
 case ${1:-} in
+test)
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    "${CXX:-c++}" -std=c++17 -I"$dest/src" "$dest/src/transcribe-phrase-boost.cpp" \
+        "$dest/tests/phrase_boost_unit.cpp" -o "$out/phrase_boost_unit"
+    "$out/phrase_boost_unit"
+    ;;
 verify)
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
@@ -39,7 +47,14 @@ diff)
     mkdir "$out/a"
     upstream "$out/a"
     cp -a "$dest" "$out/b"
-    (cd "$out" && diff -ruN a b >"$patch_file") || true
+    # diff exits 1 for differences. Omit host-specific timestamps and
+    # trailing spaces on empty context lines.
+    (
+        cd "$out"
+        { LC_ALL=C diff -ruN a b || test "$?" = 1; } |
+            sed -E -e '/^(---|[+]{3}) /s/[[:blank:]][[:digit:]]{4}-.*$//' -e 's/^ $//' >patch
+    )
+    cp "$out/patch" "$patch_file"
     echo "wrote $patch_file"
     ;;
 *)

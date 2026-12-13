@@ -3,7 +3,7 @@
 //! delulu-engine's one ggml. Only `delulu-engine stt` links this crate.
 //!
 //! The model takes 16 kHz mono audio and returns punctuated, cased text. It cuts
-//! long recordings at pauses itself (its own voice-activity head), takes no prompt
+//! long recordings at pauses itself (its own voice-activity head), accepts vocabulary phrases
 //! and does not say which language it heard.
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
@@ -33,6 +33,8 @@ extern "C" {
         handle: *mut Handle,
         samples: *const f32,
         n: c_int,
+        vocabulary: *const *const c_char,
+        n_vocabulary: i32,
         abort: Option<AbortCallback>,
         user: *mut c_void,
         text: *mut *const c_char,
@@ -132,10 +134,12 @@ impl Ultra {
             .into_owned()
     }
 
-    /// The text for 16 kHz mono `samples`. `abort` is asked between decoding steps.
+    /// Decode 16 kHz mono audio, biasing toward these phrases for this run only.
+    /// `abort` is asked between decoding steps.
     pub fn transcribe(
         &mut self,
         samples: &[f32],
+        vocabulary: &[String],
         mut abort: impl FnMut() -> bool,
     ) -> Result<String, Error> {
         unsafe extern "C" fn trampoline(user: *mut c_void) -> bool {
@@ -144,16 +148,27 @@ impl Ultra {
             abort()
         }
         let n = c_int::try_from(samples.len()).map_err(|_| Error::Run("clip too long".into()))?;
+        let terms = vocabulary_strings(vocabulary);
+        let pointers: Vec<_> = terms.iter().map(|term| term.as_ptr()).collect();
+        let count =
+            i32::try_from(pointers.len()).map_err(|_| Error::Run("too many terms".into()))?;
         let mut abort: &mut dyn FnMut() -> bool = &mut abort;
         let mut text = std::ptr::null();
         let mut err = [0 as c_char; 256];
         // SAFETY: `samples` holds `n` floats; the callback and its data outlive the
-        // call, after which the shim removes the callback.
+        // call, after which the shim removes the callback. Both the pointer array
+        // and its backing C strings live through the synchronous transcribe_run.
         let status = unsafe {
             delulu_ultra_run(
                 self.handle.as_ptr(),
                 samples.as_ptr(),
                 n,
+                if pointers.is_empty() {
+                    std::ptr::null()
+                } else {
+                    pointers.as_ptr()
+                },
+                count,
                 Some(trampoline),
                 &mut abort as *mut &mut dyn FnMut() -> bool as *mut c_void,
                 &mut text,
@@ -172,6 +187,16 @@ impl Ultra {
             _ => Err(Error::Run(message(&err))),
         }
     }
+}
+
+// Skip malformed entries individually so a stray NUL cannot lose the clip.
+fn vocabulary_strings(vocabulary: &[String]) -> Vec<CString> {
+    vocabulary
+        .iter()
+        .map(|term| term.trim())
+        .filter(|term| !term.is_empty())
+        .filter_map(|term| CString::new(term).ok())
+        .collect()
 }
 
 impl Drop for Ultra {
@@ -223,6 +248,24 @@ pub fn tensor_layout_matches() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vocabulary_preserves_phrase_boundaries_and_skips_invalid_c_strings() {
+        let terms = vocabulary_strings(&[
+            " T3 Code ".into(),
+            " ".into(),
+            "bad\0term".into(),
+            "café".into(),
+        ]);
+        assert_eq!(
+            terms,
+            [
+                CString::new("T3 Code").unwrap(),
+                CString::new("café").unwrap()
+            ]
+        );
+        assert!(vocabulary_strings(&[]).is_empty());
+    }
 
     /// Fails when transcribe.cpp was compiled without the GGML_MAX_NAME the linked
     /// ggml uses (shared-ggml.cmake missing, or a stale build cache).

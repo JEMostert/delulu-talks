@@ -120,7 +120,7 @@ pub trait StopPorts {
     async fn stop_recording(&self) -> Recorded;
     /// Read after the recorder stopped, so a change saved meanwhile applies.
     fn settings(&self) -> Settings;
-    fn whisper_prompt(&self) -> Option<delulu_stt::Prompt>;
+    fn speech_prompt(&self, settings: &Settings) -> Option<delulu_stt::Prompt>;
     async fn transcribe(
         &self,
         samples: Vec<f32>,
@@ -165,19 +165,14 @@ pub async fn run_stop(ports: &impl StopPorts, req: StopRequest) -> StopOutcome {
 // dictation state machine asks for each, with the settings read once after the
 // recording stopped.
 
-/// The clip to a transcript: the language rules and, with smart context, the
-/// Whisper prompt from the last dictation, which the engine fits to the clip's
-/// language. An empty text means nothing was heard.
+/// Apply the language rules and model-specific speech hints. An empty text
+/// means nothing was heard.
 pub async fn transcribe_clip(
     ports: &impl StopPorts,
     settings: &Settings,
     samples: Vec<f32>,
 ) -> Result<delulu_stt::Transcript, String> {
-    let prompt = if settings.smart_context {
-        ports.whisper_prompt()
-    } else {
-        None
-    };
+    let prompt = ports.speech_prompt(settings);
     ports
         .transcribe(
             samples,
@@ -354,7 +349,7 @@ mod tests {
         fn settings(&self) -> Settings {
             Settings::default()
         }
-        fn whisper_prompt(&self) -> Option<delulu_stt::Prompt> {
+        fn speech_prompt(&self, _: &Settings) -> Option<delulu_stt::Prompt> {
             None
         }
         async fn transcribe(

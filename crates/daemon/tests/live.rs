@@ -27,6 +27,7 @@ const HEARD: &str = "the secret plan is ready";
 
 /// A scripted machine: answers from its fields and records what the daemon did.
 struct Fake {
+    prompts: Mutex<Vec<Option<Prompt>>>,
     transcripts: Mutex<VecDeque<Result<String, String>>>,
     /// While set, transcription waits until `release` is notified.
     hold_transcription: AtomicBool,
@@ -54,6 +55,7 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         Self {
+            prompts: Mutex::default(),
             transcripts: Mutex::new(VecDeque::new()),
             hold_transcription: AtomicBool::new(false),
             release: Notify::new(),
@@ -122,9 +124,10 @@ impl Platform for Fake {
         &self,
         _: Vec<f32>,
         _: Language,
-        _: Option<Prompt>,
+        prompt: Option<Prompt>,
     ) -> BoxFuture<'_, Result<Transcript, String>> {
         Box::pin(async move {
+            self.prompts.lock().unwrap().push(prompt);
             self.transcribing.notify_one();
             if self.hold_transcription.load(Ordering::SeqCst) {
                 self.release.notified().await;
@@ -614,4 +617,35 @@ async fn settings_and_vocabulary_changed_in_the_window_apply_to_the_next_dictati
     assert_eq!(asked.len(), 1);
     assert!(asked[0].0, "cleanup was still off");
     assert_eq!(asked[0].1, ["Tauri", "T3 Code"]);
+
+    settings.models.stt = delulu_models::PARAKEET_ULTRA.id.into();
+    settings.cleanup = false;
+    settings.smart_context = false;
+    let saved = c.call("settings.set", json!({"settings": settings})).await;
+    assert_eq!(saved["result"]["cleanup"], false, "{saved}");
+    c.call("dictation.toggle", json!({})).await;
+    c.call("dictation.toggle", json!({})).await;
+    until(
+        &s.daemon,
+        "Parakeet with cleanup and context off",
+        idle_after(2),
+    )
+    .await;
+    assert_eq!(
+        s.fake.prompts.lock().unwrap()[1],
+        Some(Prompt {
+            vocabulary: vec!["Tauri".into(), "T3 Code".into()],
+            ..Prompt::default()
+        })
+    );
+
+    c.call(
+        "vocabulary.change",
+        json!({"op": "setEnabled", "id": id, "enabled": false}),
+    )
+    .await;
+    c.call("dictation.toggle", json!({})).await;
+    c.call("dictation.toggle", json!({})).await;
+    until(&s.daemon, "Parakeet with no enabled shelves", idle_after(3)).await;
+    assert_eq!(s.fake.prompts.lock().unwrap()[2], None);
 }

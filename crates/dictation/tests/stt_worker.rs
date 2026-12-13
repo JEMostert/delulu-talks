@@ -203,13 +203,14 @@ fn a_clip_reaches_the_worker_whole_with_its_language_and_prompt() {
     assert_eq!(s.load().as_deref(), Ok("Fake GPU"));
     // More than one 1 MiB frame.
     let prompt = Prompt {
+        vocabulary: vec!["VS Code".into(), "Node.js".into()],
         terms: Some("T3 Code.".into()),
         sentence: Some("Fix it.".into()),
     };
     let t = s.transcribe(300_000, both(), Some(prompt)).unwrap();
     assert_eq!(
         t.text,
-        "300000 samples of 0.25, auto nl+en, T3 Code.|Fix it."
+        "300000 samples of 0.25, auto nl+en, T3 Code.|Fix it.|VS Code+Node.js"
     );
     assert_eq!(
         (t.language.as_str(), t.audio_ms, t.elapsed_ms),
@@ -478,9 +479,10 @@ fn fake_worker() {
             } => {
                 let prompt = prompt.map_or("-".to_string(), |p| {
                     format!(
-                        "{}|{}",
+                        "{}|{}|{}",
                         p.terms.unwrap_or_default(),
-                        p.sentence.unwrap_or_default()
+                        p.sentence.unwrap_or_default(),
+                        p.vocabulary.join("+")
                     )
                 });
                 pending.insert(

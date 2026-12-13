@@ -57,12 +57,15 @@ int delulu_ultra_load(const char * path, bool gpu, int threads, delulu_ultra ** 
 }
 
 // The text stays owned by the session until the next run or free.
-int delulu_ultra_run(delulu_ultra * u, const float * samples, int n, transcribe_abort_callback abort, void * user,
+int delulu_ultra_run(delulu_ultra * u, const float * samples, int n, const char * const * vocabulary,
+                     int32_t n_vocabulary, transcribe_abort_callback abort, void * user,
                      const char ** text, char * err, size_t len) {
     *text = NULL;
     transcribe_set_abort_callback(u->session, abort, user);
     struct transcribe_run_params rp;
     transcribe_run_params_init(&rp);
+    rp.vocabulary = vocabulary;
+    rp.n_vocabulary = n_vocabulary;
     rp.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
     int st = transcribe_run(u->session, samples, n, &rp);
     transcribe_set_abort_callback(u->session, NULL, NULL);

@@ -980,10 +980,10 @@ impl StopPorts for JobPorts<'_> {
     fn settings(&self) -> Settings {
         self.live.store.settings()
     }
-    fn whisper_prompt(&self) -> Option<Prompt> {
+    fn speech_prompt(&self, settings: &Settings) -> Option<Prompt> {
         self.live
             .context
-            .whisper_prompt(&self.live.store.vocabulary())
+            .speech_prompt(settings, || self.live.store.vocabulary())
     }
     async fn transcribe(
         &self,

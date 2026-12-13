@@ -1,5 +1,5 @@
 //! Speech to text as the app and the daemon see it: the models, the language setting,
-//! the Whisper prompt and the transcript. The engines themselves (Whisper through
+//! speech prompts and the transcript. The engines themselves (Whisper through
 //! whisper.cpp, Parakeet Ultra through transcribe.cpp) run in `delulu-engine stt`, a process
 //! of its own (crates/engine), so this crate links no ggml.
 use std::path::Path;

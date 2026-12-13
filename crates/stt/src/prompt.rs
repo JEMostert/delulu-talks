@@ -1,5 +1,5 @@
-//! The Whisper prompt: context from earlier dictations, kept in its two parts until the
-//! clip's language is known.
+//! Per-clip hints. Parakeet boosts individual phrases directly. Whisper gets a
+//! text prompt assembled once the clip's language is known.
 //!
 //! Whisper reads the prompt as the text that came before the clip, and it follows that
 //! text's language even when it is told to transcribe in another one: after an English
@@ -10,7 +10,9 @@ use crate::guess_language;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prompt {
-    /// Vocabulary terms, already joined ("T3 Code, Tauri.").
+    /// Parakeet phrases in shelf order. Never rendered as Whisper text.
+    pub vocabulary: Vec<String>,
+    /// Whisper topic terms, already joined ("T3 Code, Tauri.").
     pub terms: Option<String>,
     /// The end of the previous dictation's text.
     pub sentence: Option<String>,
@@ -74,6 +76,7 @@ mod tests {
 
     fn prompt(terms: Option<&str>, sentence: &str) -> Prompt {
         Prompt {
+            vocabulary: vec![],
             terms: terms.map(str::to_string),
             sentence: Some(sentence.to_string()),
         }

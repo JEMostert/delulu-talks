@@ -271,8 +271,7 @@ impl Engine {
     pub fn backend(&self) -> String {
         self.backend.clone()
     }
-    /// `prompt` is context from earlier dictations (names, the last sentence); Parakeet
-    /// takes none.
+    /// Whisper reads context text. Parakeet only sees the vocabulary phrases.
     pub fn transcribe(
         &mut self,
         samples: &[f32],
@@ -348,8 +347,9 @@ impl Engine {
                 Ok((texts.join(" "), language))
             })?,
             Inner::Parakeet(model) => {
+                let vocabulary = prompt.map_or(&[][..], |p| p.vocabulary.as_slice());
                 let text = model
-                    .transcribe(samples, cancelled)
+                    .transcribe(samples, vocabulary, cancelled)
                     .map_err(|e| SttError::Inference(e.to_string()))?
                     .trim()
                     .to_string();
@@ -421,7 +421,7 @@ fn load_parakeet(path: &Path) -> Result<(Inner, String), SttError> {
     let gpu = backend_name();
     let warm = |gpu: bool| {
         let mut model = delulu_transcribe::Ultra::load(&file, gpu, threads())?;
-        model.transcribe(&warmup_noise(), || false)?;
+        model.transcribe(&warmup_noise(), &[], || false)?;
         Ok::<_, delulu_transcribe::Error>(model)
     };
     if gpu != "CPU" {
@@ -478,6 +478,7 @@ fn whisper_pieces(
             .iter()
             .rfind(|p| !p.text.is_empty())
             .map(|piece| Prompt {
+                vocabulary: vec![],
                 terms: prompt.and_then(|p| p.terms.clone()),
                 sentence: Some(tail(&piece.text, 200).to_string()),
             });

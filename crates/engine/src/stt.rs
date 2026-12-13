@@ -441,6 +441,8 @@ fn transcribe(models: &mut impl Transcriber, clip: Clip) -> FromWorker {
         None => Language::Auto(clip.job.languages),
     };
     let prompt = clip.job.prompt.map(|p| Prompt {
+        // Bound the native boost graph even for jobs from other clients.
+        vocabulary: delulu_cleanup::vocabulary_terms(&p.vocabulary),
         terms: p.terms,
         sentence: p.sentence,
     });

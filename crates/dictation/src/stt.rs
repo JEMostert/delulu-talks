@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 pub enum EngineJob {
     Load(String),
-    /// Samples, language setting, Whisper prompt from the context.
+    /// Samples, language setting, model-specific speech hints.
     Transcribe(
         Vec<f32>,
         Language,
@@ -596,6 +596,7 @@ impl<H: EngineHost> Client<H> {
                 language,
                 languages,
                 prompt: prompt.map(|p| SttPrompt {
+                    vocabulary: p.vocabulary,
                     terms: p.terms,
                     sentence: p.sentence,
                 }),

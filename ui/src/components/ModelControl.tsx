@@ -27,7 +27,7 @@ const engines: { value: ipc.Engine; label: string; about: string }[] = [
     value: "parakeet",
     label: "Parakeet",
     about:
-      "Fastest. Parakeet Ultra runs on your graphics card or the processor and hears 25 European languages on its own, but takes no vocabulary.",
+      "Fastest. Parakeet Ultra runs on your graphics card or the processor and recognizes 25 European languages automatically. Enabled vocabulary terms help it recognize names and jargon.",
   },
 ];
 /** What both layouts of the speech model control need to know. */
