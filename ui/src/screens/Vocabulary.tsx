@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { shelfImport } from "../shelfImport";
 import * as ipc from "../ipc";
 import { isTermList, restorePaste, serialQueue, termCount } from "../helpers";
 import { IconButton, Switch, Tag } from "../components/Controls";
@@ -75,6 +76,16 @@ export function Vocabulary({ state }: { state: AppState }) {
             {vocabulary.usedTerms} of {vocabulary.activeTerms} terms used
           </Tag>
         )}
+        {state.models.some(
+          (m) => m.id === settings.model && m.engine === "parakeet",
+        ) && (
+          <Tag
+            tone="ok"
+            tip="Parakeet uses terms on enabled shelves during recognition, even with cleanup off."
+          >
+            Parakeet vocabulary
+          </Tag>
+        )}
         <CleanupTag
           enabled={settings.cleanup}
           status={cleanupStatus}
@@ -134,6 +145,7 @@ export function Vocabulary({ state }: { state: AppState }) {
             <ShelfPane
               key={selected.id}
               shelf={selected}
+              copy={state.copy}
               focus={fresh === selected.id}
               run={run}
               setNotice={setNotice}
@@ -170,7 +182,7 @@ function CleanupTag({
       <button
         type="button"
         className="tag plain tag-button"
-        data-tip="Vocabulary is used while Clean up text is on (Dictate)"
+        data-tip="Turn on cleanup in Dictate for a second pass over names and terms"
         onClick={() => onNavigate("Dictate")}
       >
         Cleanup off
@@ -317,16 +329,26 @@ function NewShelf({ onAdd }: { onAdd: (name: string) => Promise<boolean> }) {
 /** One shelf: rename, add terms, its terms as chips, delete. */
 function ShelfPane({
   shelf,
+  copy,
   focus,
   run,
   setNotice,
 }: {
   shelf: ipc.Shelf;
+  copy: AppState["copy"];
   focus: boolean;
   run: Run;
   setNotice: (notice: string) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [filter, setFilter] = useState("");
+  const [pending, setPending] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const preview =
+    pending === undefined ? null : shelfImport(pending, shelf.terms);
+  const visible = shelf.terms.filter((term) =>
+    term.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -369,7 +391,10 @@ function ShelfPane({
           </>
         )}
         {!shelf.enabled && (
-          <Tag tone="plain" tip="Cleanup ignores this shelf">
+          <Tag
+            tone="plain"
+            tip="This shelf is excluded from recognition and cleanup"
+          >
             Off
           </Tag>
         )}
@@ -434,10 +459,94 @@ function ShelfPane({
           </button>
         </div>
       )}
+      <div className="shelf-tools">
+        <label className="search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            placeholder="Find a term"
+            aria-label="Find a term"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
+        <span className="line-note tabular" role="status">
+          {filter.trim() ? visible.length + " of " : ""}
+          {termCount(shelf.terms.length)}
+        </span>
+        <button
+          type="button"
+          className="button small"
+          onClick={() => setPending("")}
+          disabled={preview !== null}
+        >
+          <Icon name="plus" size={14} /> Import list
+        </button>
+        <button
+          type="button"
+          className="button small"
+          data-tip="Copy all terms, one per line"
+          disabled={!shelf.terms.length}
+          onClick={() => void copy(shelf.terms.join("\n"))}
+        >
+          <Icon name="copy" size={14} /> Copy shelf
+        </button>
+      </div>
+      {preview && (
+        <form
+          className="shelf-import"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!preview.terms.length || busy) return;
+            setBusy(true);
+            if (await add(preview.terms.join("\n"))) {
+              setPending(undefined);
+              setFilter("");
+              field.current?.focus();
+            }
+            setBusy(false);
+          }}
+        >
+          <textarea
+            autoFocus
+            aria-label="Terms to import"
+            className="text-field"
+            rows={4}
+            maxLength={20000}
+            placeholder="Paste names or terms, one per line or separated by commas"
+            value={pending}
+            onChange={(e) => setPending(e.target.value)}
+            disabled={busy}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setPending(undefined);
+            }}
+          />
+          <div>
+            <span className="line-note" role="status">
+              {preview.terms.length} new · {preview.duplicates} already listed
+            </span>
+            <button
+              type="button"
+              className="button small"
+              disabled={busy}
+              onClick={() => setPending(undefined)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="button small primary"
+              disabled={!preview.terms.length || busy}
+            >
+              Add to shelf
+            </button>
+          </div>
+        </form>
+      )}
       <div className="pane-scroll">
-        {shelf.terms.length > 0 ? (
+        {visible.length > 0 ? (
           <ul className="term-list" aria-label={`Terms on ${shelf.name}`}>
-            {shelf.terms.map((term) => (
+            {visible.map((term) => (
               <li key={term} className="term">
                 <span>{term}</span>
                 <button
@@ -455,7 +564,9 @@ function ShelfPane({
             ))}
           </ul>
         ) : (
-          <p className="terms-empty">No terms yet</p>
+          <p className="terms-empty">
+            {filter.trim() ? "No matching terms" : "No terms yet"}
+          </p>
         )}
       </div>
     </>
