@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import type * as ipc from "../ipc";
+import { speechName } from "../speech";
 import {
   formatDate,
   formatMs,
@@ -128,9 +129,7 @@ export const Transcript = memo(function Transcript({
             <span className="entry-model" data-tip={entry.model}>
               <Icon name="chip" size={15} />
               <span className="visually-hidden">Speech model </span>
-              {model
-                ? `${model.engine === "whisper" ? "Whisper " : ""}${model.label.replace(/ \(.*\)$/, "")}`
-                : entry.model}
+              {model ? speechName(model).name : entry.model}
             </span>
             <dl className="entry-timings tabular">
               <div>

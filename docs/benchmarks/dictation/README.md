@@ -6,6 +6,8 @@ Compare any installed STT model IDs with the same WAVs through the
 They do not download models or upload recordings. Keep results private when
 using personal audio. The logs and JSON include transcripts and references.
 
+See the [five-model comparison for v1.9](cohere.md) for Dutch, English, technical terms and silence results.
+
 ## Run from the repository root
 
 Build both binaries from the same revision if needed. The offline builds

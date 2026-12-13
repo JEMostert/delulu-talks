@@ -28,6 +28,7 @@ pub enum Role {
 pub enum Engine {
     Whisper,
     Parakeet,
+    Cohere,
     Llama,
     AceStep,
     Supertonic,
@@ -37,6 +38,7 @@ impl Engine {
         match self {
             Self::Whisper => "whisper",
             Self::Parakeet => "parakeet",
+            Self::Cohere => "cohere",
             Self::Llama => "llama",
             Self::AceStep => "acestep",
             Self::Supertonic => "supertonic",
@@ -204,6 +206,47 @@ pub static PARAKEET_ULTRA: Model = Model {
     files: &PARAKEET_ULTRA_FILES,
     bytes: total(&PARAKEET_ULTRA_FILES),
     terms: Some(&PARAKEET_ULTRA_TERMS),
+};
+
+static COHERE_TERMS: Terms = Terms {
+    name: "Apache 2.0",
+    url: "https://www.apache.org/licenses/LICENSE-2.0",
+    credit: "Cohere Labs · GGUF conversion by handy-computer",
+    text: "Cohere Transcribe 2 and Transcribe 2 Nano are released under the Apache License 2.0. These downloads are 8-bit GGUF conversions by handy-computer.",
+};
+
+pub static COHERE_NANO: Model = Model {
+    id: "cohere-transcribe-2.0-nano-q8_0",
+    role: Role::Stt,
+    engine: Engine::Cohere,
+    label: "Transcribe 2 Nano",
+    license: COHERE_TERMS.name,
+    path: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+    files: &[ModelFile {
+        file: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+        url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf",
+        sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+        bytes: 527_797_280,
+    }],
+    bytes: 527_797_280,
+    terms: Some(&COHERE_TERMS),
+};
+
+pub static COHERE_2: Model = Model {
+    id: "cohere-transcribe-2.0-q8_0",
+    role: Role::Stt,
+    engine: Engine::Cohere,
+    label: "Transcribe 2",
+    license: COHERE_TERMS.name,
+    path: "cohere-transcribe-2.0-Q8_0.gguf",
+    files: &[ModelFile {
+        file: "cohere-transcribe-2.0-Q8_0.gguf",
+        url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf",
+        sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+        bytes: 2_352_361_856,
+    }],
+    bytes: 2_352_361_856,
+    terms: Some(&COHERE_TERMS),
 };
 
 /// A model the app no longer runs, and what takes its place.
@@ -560,10 +603,12 @@ pub static SUPERTONIC_3: Model = Model {
 };
 
 /// The registry. The first model of a role is its default.
-pub static MODELS: [&Model; 10] = [
+pub static MODELS: [&Model; 12] = [
     &WHISPER_TURBO,
     &WHISPER_SMALL,
     &PARAKEET_ULTRA,
+    &COHERE_NANO,
+    &COHERE_2,
     &GEMMA_4_E4B,
     &GEMMA_4_E2B,
     &ACE_STEP_TURBO,

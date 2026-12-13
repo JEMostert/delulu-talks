@@ -1,6 +1,7 @@
 import { AppUpdates } from "../components/AppUpdates";
 import { useEffect, useRef, useState } from "react";
 import * as ipc from "../ipc";
+import { speechName } from "../speech";
 import {
   IconButton,
   Line,
@@ -191,9 +192,8 @@ const musicFallback: Licence[] = [
 function speechRows(models: ipc.ModelStatus[]): Licence[] {
   return models.map((m) => {
     const whisper = m.engine === "whisper";
-    const label = m.label.replace(/\s*\(.*\)$/, "");
     return {
-      model: whisper ? `Whisper ${label}` : label,
+      model: speechName(m).name,
       credit: m.credit ?? (whisper ? "Whisper by OpenAI" : ""),
       name: m.license,
       url:

@@ -44,7 +44,7 @@ transcript comparison (for example `cargo run --release -p delulu-dictation
 compiles against the new ggml, move whisper-rs-sys to the release whose whisper.cpp
 synced ggml in the same week as the llama.cpp pin, and re-apply the patch.
 
-## transcribe.cpp v0.4.2: Parakeet Ultra on the same ggml
+## transcribe.cpp v0.4.2 with Parakeet Ultra and Cohere Transcribe 2
 
 `vendor/transcribe.cpp` holds the files of
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT,
@@ -53,7 +53,16 @@ handy-computer) at `275cd50` (v0.4.2) that its library needs: `CMakeLists.txt`,
 `THIRD-PARTY-LICENSES.md`. Its own ggml, tests, examples and bindings are left out.
 `crates/transcribe` builds it and wraps the few calls `delulu-engine stt` makes.
 
-The patch also backports [native vocabulary scoring and its test](../crates/transcribe/README.md) from upstream `35d8617`.
+The vendor script takes only `src/arch/cohere_v2/` from
+[v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/cohere_v2).
+Its generated `unicode_data.inc` includes Unicode character data.
+See the [Unicode notice](UNICODE-LICENSE.txt) from [Unicode, Inc.](https://www.unicode.org/license.txt).
+
+The patch registers the family for both Transcribe 2 and Nano, combines
+header and weight loading into the v0.4.2 loader and requests verbatim
+text directly because v0.4.2 has no transcript style option. It also
+backports [native Parakeet vocabulary scoring and its test](../crates/transcribe/README.md)
+from upstream `35d8617`.
 
 transcribe.cpp pins ggml-org/ggml `d7cb574` (0.26.0) plus four downstream patches.
 Apart from those patches, that ggml is the one llama-cpp-sys-2 0.1.160 builds, so
@@ -74,6 +83,6 @@ it. On spike E1's 860 clips, Parakeet Ultra built this way gave the same text as
 transcribe.cpp's official binary with its own ggml, clip for clip.
 
 ```sh
-vendor/transcribe.cpp.sh verify   # upstream + patch == vendor/transcribe.cpp
+vendor/transcribe.cpp.sh verify   # both pinned sources + patch == vendor/transcribe.cpp
 vendor/transcribe.cpp.sh diff     # rewrite the patch after editing the vendored tree
 ```

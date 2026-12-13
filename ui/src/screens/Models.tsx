@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as ipc from "../ipc";
+import { speechName } from "../speech";
 import { IconButton, Segmented, Tag } from "../components/Controls";
 import { Icon } from "../components/Icon";
 import { errorText, type AppState } from "../state";
@@ -32,6 +33,14 @@ type ModelRow = {
 };
 type Group = { name: string; extra?: ReactNode; rows: ModelRow[] };
 
+const speechDetails: Record<string, string> = {
+  "large-v3-turbo-q5_0": "Default · Smart context",
+  small: "Compact · Smart context",
+  "parakeet-ultra-q8_0": "Fast · Vocabulary hints",
+  "cohere-transcribe-2.0-nano-q8_0": "Compact · 14 languages",
+  "cohere-transcribe-2.0-q8_0": "For Dutch and mixed text",
+};
+
 const WHISPER_LICENCE = "https://github.com/openai/whisper/blob/main/LICENSE";
 const VOICE_BYTES = 401_291_751;
 /** Licence pages for models whose catalogue entry names none. */
@@ -48,16 +57,6 @@ const lmOf: Record<string, ipc.AceLm> = {
   "ace-step-1.5-lm-0.6b": "0.6b",
   "ace-step-1.5-lm-4b": "4b",
 };
-
-/** "Large v3 Turbo (recommended)" → name "Whisper Large v3 Turbo", tip "recommended". */
-function speechName(m: ipc.ModelStatus) {
-  const match = /^(.*?)\s*\((.*)\)$/.exec(m.label);
-  const base = match ? match[1] : m.label;
-  return {
-    name: m.engine === "whisper" ? `Whisper ${base}` : base,
-    tip: match?.[2],
-  };
-}
 
 const percentOf = (done: number, total: number) =>
   total ? Math.round((done / total) * 100) : null;
@@ -139,6 +138,7 @@ export function Models({ state }: { state: AppState }) {
         <>
           {error && <Failed error={error} />}
           <Download
+            model={name}
             licence={m.license}
             retry={Boolean(error)}
             disabled={downloading}
@@ -161,6 +161,7 @@ export function Models({ state }: { state: AppState }) {
     return {
       id: m.id,
       name,
+      detail: speechDetails[m.id],
       tip: m.replaces ? `Replaces ${m.replaces}` : tip,
       usedBy: "Dictate",
       licence: {

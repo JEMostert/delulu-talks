@@ -47,7 +47,7 @@ export type Settings = {
   startAtLogin: boolean;
   model: string;
   language: string;
-  /** The languages Automatic may pick from; never empty. */
+  /** The languages Whisper may pick from in Automatic mode; never empty. */
   allowedLanguages: string[];
   insert: "shift-insert" | "ctrl-v" | "ctrl-shift-v" | "off";
   theme: "system" | "light" | "dark";
@@ -65,7 +65,7 @@ export type Settings = {
 };
 export type InputDevice = { id: string; name: string; isDefault: boolean };
 export type Language = { code: string; name: string };
-export type Engine = "whisper" | "parakeet";
+export type Engine = "whisper" | "parakeet" | "cohere";
 export type ModelStatus = {
   id: string;
   label: string;

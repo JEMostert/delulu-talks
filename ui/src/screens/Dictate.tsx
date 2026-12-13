@@ -1,4 +1,5 @@
 import * as ipc from "../ipc";
+import { cohereLanguages } from "../speech";
 import { insertMessage, languageName, toggleLanguage } from "../helpers";
 import { CleanupLine } from "../components/CleanupControl";
 import {
@@ -82,7 +83,6 @@ function DictateSettings({
     status,
     microphones,
     languages,
-    models,
     update,
     cleanupStatus,
     setNotice,
@@ -90,13 +90,24 @@ function DictateSettings({
     modelProps,
   } = state;
   if (!settings || !status) return null;
-  const parakeet =
-    models.find((m) => m.id === settings.model)?.engine === "parakeet";
-  const languageTip = parakeet
-    ? "Parakeet hears the language itself; a fixed one guides cleanup"
-    : settings.language === "auto"
-      ? "Picks whichever of your languages you speak"
-      : "Every dictation is heard as this language";
+  const engine = modelProps.selectedModel?.engine;
+  const cohere = engine === "cohere";
+  const choices = cohere
+    ? languages.filter((l) => cohereLanguages.has(l.code))
+    : languages;
+  // A fixed language from another engine can be outside Cohere’s set.
+  // Show its automatic fallback without rewriting the user's preference.
+  const fallback =
+    cohere &&
+    settings.language !== "auto" &&
+    !cohereLanguages.has(settings.language);
+  const languageTip = cohere
+    ? "Choose one language or let Cohere detect any of the 14 supported languages."
+    : engine === "parakeet"
+      ? "Parakeet detects the language itself. A fixed language guides cleanup."
+      : settings.language === "auto"
+        ? "Picks whichever of your languages you speak"
+        : "Every dictation is heard as this language";
   return (
     <section
       className="glass-card dictate-settings"
@@ -135,19 +146,27 @@ function DictateSettings({
       <Line label="Language" htmlFor="dictate-language" tip={languageTip}>
         <Select
           id="dictate-language"
-          value={settings.language}
+          value={fallback ? "auto" : settings.language}
           describedBy={tipId("dictate-language")}
           onChange={(value) => void update("language", value)}
         >
-          <option value="auto">Automatic</option>
-          {languages.map((l) => (
+          <option value="auto">
+            {cohere ? "Automatic (all 14)" : "Automatic"}
+          </option>
+          {choices.map((l) => (
             <option key={l.code} value={l.code}>
               {languageName(l.code, languages)}
             </option>
           ))}
         </Select>
       </Line>
-      {settings.language === "auto" && !parakeet && (
+      {fallback && (
+        <p className="line speech-note" role="status">
+          {languageName(settings.language, languages)} is saved for other
+          engines.
+        </p>
+      )}
+      {settings.language === "auto" && engine === "whisper" && (
         <YourLanguages state={state} />
       )}
       <CleanupLine
@@ -156,18 +175,24 @@ function DictateSettings({
         onToggle={(value) => void update("cleanup", value)}
         onError={(e) => setNotice(errorText(e))}
       />
-      <Line
-        label="Smart context"
-        htmlFor="dictate-context"
-        tip="Remembers what you were just talking about, so names and terms come out right. Forgotten after 10 quiet minutes."
-      >
-        <Switch
-          id="dictate-context"
-          checked={settings.smartContext}
-          describedBy={tipId("dictate-context")}
-          onChange={(value) => void update("smartContext", value)}
-        />
-      </Line>
+      {cohere ? (
+        <p className="line speech-note">
+          Cohere skips Smart context. Only text cleanup uses your vocabulary.
+        </p>
+      ) : (
+        <Line
+          label="Smart context"
+          htmlFor="dictate-context"
+          tip="Remembers what you were just talking about, so names and terms come out right. Forgotten after 10 quiet minutes."
+        >
+          <Switch
+            id="dictate-context"
+            checked={settings.smartContext}
+            describedBy={tipId("dictate-context")}
+            onChange={(value) => void update("smartContext", value)}
+          />
+        </Line>
+      )}
       <Line
         label="Paste with"
         htmlFor="dictate-insert"
@@ -210,7 +235,7 @@ function DictateSettings({
 }
 
 /** The languages Automatic may pick from, so a short or quiet phrase can't come
- * out as a language the user never speaks. Parakeet can't be limited. */
+ * out as a language the user never speaks. Only Whisper can be limited. */
 function YourLanguages({ state }: { state: AppState }) {
   const { settings, update, languages } = state;
   if (!settings) return null;

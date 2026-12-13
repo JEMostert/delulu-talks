@@ -24,7 +24,7 @@ hound = "3.5"
 # whisper.cpp against llama-cpp-sys-2's ggml, the one ggml in this binary.
 whisper-rs.workspace = true
 whisper-rs-sys = "=0.15.0"
-# Parakeet Ultra for the `stt` role: transcribe.cpp on the same ggml.
+# Parakeet Ultra and Cohere Transcribe 2 for the `stt` role: transcribe.cpp on the same ggml.
 delulu-transcribe = { path = "../transcribe" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

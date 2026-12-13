@@ -7,6 +7,7 @@ pub(crate) fn load_model(app: &tauri::AppHandle, id: String) {
     cleanup::whisper_loading(app);
     let message = match delulu_stt::model_info(&id).map(|m| m.engine) {
         Some(delulu_stt::EngineKind::Parakeet) => "Loading Parakeet",
+        Some(delulu_stt::EngineKind::Cohere) => "Loading Cohere",
         _ => "Preparing GPU (first run only)",
     };
     phase(app, "loadingModel", Some(message.into()));

@@ -1,11 +1,14 @@
-# Whisper or Parakeet Ultra: test them on your own voice
+# Choose a speech engine
 
-Delulu Talks offers two speech engines on the **Dictate** page:
+Pick an engine in **Dictate**. Switch between installed models without a restart or download another in **Models**. Existing choices stay in place when you update.
 
-- **Whisper** (large-v3-turbo, the default) follows your language setting and reads your vocabulary and the end of your last dictation as a prompt, so names you add are spelled your way.
-- **Parakeet Ultra** is three to five times faster and, in a bake-off on public recordings, made fewer errors on spontaneous Dutch (7.3 % against 11.5 % word error rate) and English (5.1 % against 7.3 %), on short clips and on recordings over 30 seconds. It detects the language itself. Enabled shelves give it [phrase hints](../crates/transcribe/README.md) for up to 100 terms within 1,500 characters, even with cleanup and smart context off.
+- **Whisper** (Large v3 Turbo by default, or Small) can limit automatic detection to a short list of languages. It uses vocabulary and recent dictation as hints with Smart context on.
+- **Parakeet Ultra** is a fast choice for 25 European languages. It detects the language itself. Enabled shelves give it [phrase hints](../crates/transcribe/README.md) for up to 100 terms within 1,500 characters, even with cleanup and Smart context off.
+- **Cohere Transcribe 2** (2.35 GB) is our pick for Dutch and mixed technical dictation on the [benchmark recordings](benchmarks/dictation/cohere.md). **Transcribe 2 Nano** (528 MB) is the smaller alternative. Both run locally. Neither reads Smart context or vocabulary during recognition. Text cleanup can still use your vocabulary.
 
-Public recordings cannot tell which suits your microphone, room, accent and names. The ten-minute script below can. It is the one the bake-off proposed (spike E1, November 2026).
+Cohere accepts a fixed language or detects any of 14 languages automatically. These are Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. A saved language outside that set switches to automatic for Cohere and stays saved for other engines. The app estimates the language label for automatic transcripts from the text, which can be unreliable for short phrases.
+
+Your own microphone, room, accent and names may change the result. Try the same short script with each model.
 
 ## The script (about 10 minutes)
 
@@ -22,12 +25,12 @@ Use the microphone you dictate with, in your normal room. For each item, write d
 ## Compare them in the app
 
 1. On the **Dictate** page, pick **Whisper** and dictate the script into a text window. Cleanup can stay on: what gets typed is what matters.
-2. Pick **Parakeet** (download Parakeet Ultra if asked; the switch takes effect without a restart) and dictate the same script again.
-3. Open **History**. Each entry keeps the typed text and, with cleanup on, the raw transcript (the toggle on the entry). Expand an entry to see the speech model, timings and word changes. Compare item by item: words wrong or missing, names spelled right, anything typed for the non-speech items, the long items complete, and the switch test in the right language.
+2. Repeat with **Parakeet** and **Cohere**. For Cohere, use the model menu to compare Nano and the full model.
+3. Open the history on **Dictate**. Each entry keeps the typed text and, with cleanup on, the raw transcript (the toggle on the entry). Expand an entry to see the speech model, timings and word changes. Compare item by item: words wrong or missing, names spelled right, anything typed for the non-speech items, the long items complete, and the switch test in the right language.
 
 ## Compare the same recordings (more exact)
 
-Speaking twice never gives the same audio. To feed both engines the very same recording:
+For an exact comparison, record each item once and give every model the same file.
 
 ```sh
 arecord -f S16_LE -r 16000 -c 1 short-01.wav    # one file per item, Ctrl+C to stop
@@ -37,8 +40,11 @@ Then, with a release engine built (`bun run build:engine`):
 
 ```sh
 export DELULU_ENGINE=$PWD/target/release/delulu-engine
-cargo run --release -p delulu-dictation --example bench -- large-v3-turbo-q5_0 *.wav
-cargo run --release -p delulu-dictation --example bench -- parakeet-ultra-q8_0 *.wav
+for model in large-v3-turbo-q5_0 small parakeet-ultra-q8_0 \
+  cohere-transcribe-2.0-q8_0 cohere-transcribe-2.0-nano-q8_0
+do
+  cargo run --release -p delulu-dictation --example bench -- "$model" *.wav
+done
 ```
 
 Each line shows the file, the language, the time from the end of the audio to the text, and the text. The engines run exactly as the app runs them, without your vocabulary prompt; `DELULU_ALLOWED=nl,en` (the default) is the language set Whisper chooses from.
@@ -46,7 +52,3 @@ Each line shows the file, the language, the time from the end of the audio to th
 To compare Parakeet with and without phrase hints, repeat its command with `DELULU_PARAKEET_SHELF=/path/to/terms.txt` set. Use one term per line. For a repeatable comparison with timing percentiles, word error rates and silence checks, see the [local dictation benchmark](benchmarks/dictation/README.md).
 
 Keep the recordings private: they hold your voice and your work. Do not commit them.
-
-## When to switch the default
-
-The bake-off's rule: make Parakeet Ultra the default if, on your recordings, its error rate is no worse than Whisper's for Dutch, English and mixed speech each, and the typed text after cleanup gets your names right at least as often.

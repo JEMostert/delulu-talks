@@ -4,6 +4,7 @@ import type {
   Status,
   HistoryEntry,
   ModelDownload,
+  ModelStatus,
   CleanupStatus,
   CleanupModel,
   Shelf,
@@ -24,6 +25,11 @@ import type {
   UnlistenFn,
 } from "@tauri-apps/api/event";
 
+// Dev-only URL switches: ?firstRun, ?empty, ?phase=error|loadingModel|…,
+// ?history=many (2,400 transcripts over 80 days), ?hotkey=none|error,
+// ?theme=light|dark,
+// ?radio&onair (Delulu FM already playing).
+const params = new URLSearchParams(globalThis.location?.search);
 let settings: Settings = {
   version: 1,
   microphone: null,
@@ -32,23 +38,16 @@ let settings: Settings = {
   language: "auto",
   allowedLanguages: ["nl", "en"],
   insert: "shift-insert",
-  theme:
-    (new URLSearchParams(location.search).get("theme") as Settings["theme"]) ??
-    "system",
+  theme: (params.get("theme") as Settings["theme"]) ?? "system",
   overlay: true,
-  firstRunDone: !new URLSearchParams(location.search).has("firstRun"),
+  firstRunDone: !params.has("firstRun"),
   cleanup: true,
   smartContext: true,
   cleanupModel: "gemma-4-e4b",
   cleanupModelOk: true,
-  radio: new URLSearchParams(location.search).has("radio"),
+  radio: params.has("radio"),
   historyRetentionDays: 0,
 };
-// Dev-only URL switches: ?firstRun, ?empty, ?phase=error|loadingModel|…,
-// ?history=many (2,400 transcripts over 80 days), ?hotkey=none|error,
-// ?theme=light|dark,
-// ?radio&onair (Delulu FM already playing).
-const params = new URLSearchParams(location.search);
 const cleanupParam = params.get("cleanup") as CleanupStatus["state"] | null;
 if (params.get("cleanupModel") === "e2b") settings.cleanupModel = "gemma-4-e2b";
 const cleanupModels: CleanupModel[] = [
@@ -835,12 +834,32 @@ function radioAdvance() {
 }
 let spoken = 0;
 let voice: ReturnType<typeof setInterval> | undefined;
+// ?cohere=nano|full|none simulates a smaller speech catalogue.
+const cohereModels = [
+  {
+    id: "cohere-transcribe-2.0-nano-q8_0",
+    label: "Transcribe 2 Nano",
+    bytes: 527_797_280,
+    variant: "nano",
+  },
+  {
+    id: "cohere-transcribe-2.0-q8_0",
+    label: "Transcribe 2",
+    bytes: 2_352_361_856,
+    variant: "full",
+  },
+].filter((m) => !params.has("cohere") || params.get("cohere") === m.variant);
 // ?speech=all has every speech model downloaded (the Models page).
 const downloaded = new Set<string>(
   params.has("firstRun")
     ? []
     : params.get("speech") === "all"
-      ? [settings.model, "small", "parakeet-ultra-q8_0"]
+      ? [
+          settings.model,
+          "small",
+          "parakeet-ultra-q8_0",
+          ...cohereModels.map((m) => m.id),
+        ]
       : [settings.model],
 );
 let mic: ReturnType<typeof setInterval> | undefined;
@@ -1371,6 +1390,16 @@ export async function invoke<T>(
         { code: "fr", name: "french" },
         { code: "nl", name: "dutch" },
         { code: "is", name: "icelandic" },
+        { code: "es", name: "spanish" },
+        { code: "it", name: "italian" },
+        { code: "pt", name: "portuguese" },
+        { code: "el", name: "greek" },
+        { code: "pl", name: "polish" },
+        { code: "zh", name: "chinese" },
+        { code: "ja", name: "japanese" },
+        { code: "ko", name: "korean" },
+        { code: "vi", name: "vietnamese" },
+        { code: "ar", name: "arabic" },
       ];
       break;
     case "list_models":
@@ -1410,6 +1439,17 @@ export async function invoke<T>(
             "https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/LICENSE",
           replaces: null,
         },
+        ...cohereModels.map(({ id, label, bytes }): ModelStatus => ({
+          id,
+          label,
+          bytes,
+          engine: "cohere",
+          downloaded: downloaded.has(id),
+          license: "Apache 2.0",
+          credit: "Cohere Labs · GGUF conversion by handy-computer",
+          licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+          replaces: null,
+        })),
       ];
       break;
     case "start_mic_test":
@@ -1565,10 +1605,12 @@ if (params.has("onair") && settings.radio) {
   radioSeed();
   void invoke("radio_play");
 }
-Object.assign(window, { __delulu: simulate });
-window.addEventListener("keydown", (e) => {
-  if (e.key === "F8" && !e.repeat) void simulate.start();
-});
-window.addEventListener("keyup", (e) => {
-  if (e.key === "F8") void simulate.stop();
-});
+if (typeof window !== "undefined") {
+  Object.assign(window, { __delulu: simulate });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F8" && !e.repeat) void simulate.start();
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.key === "F8") void simulate.stop();
+  });
+}
