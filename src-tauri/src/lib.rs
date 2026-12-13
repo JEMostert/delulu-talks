@@ -43,6 +43,7 @@ use vocabulary::{
     add_preset_shelf, add_shelf, add_terms, delete_shelf, get_vocabulary, remove_term,
     rename_shelf, set_shelf_enabled,
 };
+use voice::preview::{preview_voice, stop_voice_preview, Previews};
 use voice::{get_voice_status, install_voice_model, set_voice};
 
 // macOS embeds the permission plist at this macro's expansion site.
@@ -105,6 +106,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Previews::default())
         .manage(client::Client::new(socket, toggle))
         .setup(move |app| {
             tray::create(app)?;
@@ -120,6 +122,8 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                window.state::<Previews>().cancel();
+                let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
@@ -127,6 +131,8 @@ fn run_client(socket: Option<std::path::PathBuf>) {
             updater::check_update,
             updater::install_update,
             get_voice_status,
+            preview_voice,
+            stop_voice_preview,
             install_voice_model,
             set_voice,
             list_microphones,
@@ -189,7 +195,11 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         ])
         .build(app_context())
         .expect("Tauri failed")
-        .run(|_, _| {});
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Previews>().shutdown();
+            }
+        });
 }
 
 /// The window runs dictation itself, as it did before the daemon.
@@ -235,6 +245,7 @@ fn run_app() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Previews::default())
         .manage(Shell {
             store,
             status: Mutex::new(Status {
@@ -344,6 +355,8 @@ fn run_app() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                window.state::<Previews>().cancel();
+                let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
@@ -351,6 +364,8 @@ fn run_app() {
             updater::check_update,
             updater::install_update,
             get_voice_status,
+            preview_voice,
+            stop_voice_preview,
             install_voice_model,
             set_voice,
             get_status,
@@ -415,6 +430,7 @@ fn run_app() {
         .expect("Tauri failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                app.state::<Previews>().shutdown();
                 radio::shutdown(app);
             }
         });

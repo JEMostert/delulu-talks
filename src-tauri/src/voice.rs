@@ -1,6 +1,7 @@
 //! Voice replies: readiness and the model install go through the `delulu` CLI, so the
 //! app reports exactly what `delulu speak` will find. Voice choices live in the CLI's
 //! `voice/settings.json`, which every reply reads.
+pub mod preview;
 use serde::Serialize;
 use std::{
     path::PathBuf,

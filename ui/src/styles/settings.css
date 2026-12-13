@@ -82,14 +82,112 @@
   margin-right: -2px;
 }
 
-/* Voice: try the agent voice through its command */
+/* Voice: sample controls stay local to the preview. */
+.page-voice .cards {
+  grid-template-columns: minmax(270px, 2fr) minmax(320px, 3fr);
+}
+@media (max-width: 860px) {
+  .page-voice .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.voice-cli {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--line);
+}
+.voice-cli .card-label,
+.try .card-label {
+  padding-inline: 0;
+}
+.voice-cli .card-label {
+  padding-bottom: 8px;
+}
+.voice-toolbar,
+.voice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.voice-toolbar .card-label {
+  padding-block: 0;
+}
+.voice-toolbar .segmented label {
+  height: 26px;
+  padding-inline: 10px;
+  font-size: var(--t-small);
+}
+.voice-toolbar .button {
+  margin-left: -8px;
+  color: var(--accent);
+}
+.voice-toolbar .button:disabled,
+.try-command .icon-button:disabled {
+  color: var(--ink-3);
+}
+.voice-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.voice-footer .button {
+  min-width: 128px;
+  margin-left: auto;
+}
+.voice-stop {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.voice-hint {
+  flex: 1 1 140px;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  overflow-wrap: anywhere;
+}
+.voice-hint.error {
+  color: var(--amber-ink);
+  user-select: text;
+}
+.voice-mix {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px 20px;
+  padding-bottom: 4px;
+  font-size: var(--t-small);
+}
+.voice-mix label {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 4px;
+}
+.voice-mix span,
+.voice-count {
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.voice-mix input {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .try {
   display: grid;
   gap: 8px;
-  padding: 4px 14px 14px;
+  padding: 12px 14px 14px;
 }
 .try-text {
-  height: 74px;
+  min-width: 0;
+  width: 100%;
+  height: 98px;
   padding: 8px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-control);
@@ -121,11 +219,15 @@
     0.8rem ui-monospace,
     "JetBrains Mono",
     monospace;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow-y: auto;
+  scrollbar-width: thin;
   user-select: text;
 }
 .try-command .icon-button {
+  flex: none;
   width: 26px;
   height: 26px;
   border-radius: 6px;

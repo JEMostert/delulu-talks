@@ -59,6 +59,34 @@ if (cleanupParam === "off") settings.cleanup = false;
 if (cleanupParam === "missing") settings.cleanupModelOk = false;
 let voiceReady = params.get("voice") === "ready";
 let voiceInstalling = false;
+let stoppedPreview = 0;
+// A short, quiet tone exercises the same binary WAV playback as the desktop.
+function mockVoiceWav() {
+  const count = 32000;
+  const bytes = new ArrayBuffer(44 + count * 2);
+  const wav = new DataView(bytes);
+  const tag = (offset: number, value: string) =>
+    new Uint8Array(bytes, offset, value.length).set(
+      new TextEncoder().encode(value),
+    );
+  tag(0, "RIFF");
+  wav.setUint32(4, bytes.byteLength - 8, true);
+  tag(8, "WAVEfmt ");
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, 16000, true);
+  wav.setUint32(28, 32000, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  tag(36, "data");
+  wav.setUint32(40, count * 2, true);
+  for (let i = 0; i < count; i++) {
+    const envelope = Math.sin((i / count) * Math.PI * 4) ** 2;
+    wav.setInt16(44 + i * 2, 3000 * envelope * Math.sin(i * 0.1), true);
+  }
+  return bytes;
+}
 const voiceChoice = { voice: "F1", radioVoice: "M1" };
 let cleanupDownload: ReturnType<typeof setInterval> | undefined;
 const demoShelves = (): Shelf[] => [
@@ -897,6 +925,16 @@ export async function invoke<T>(
           text: "Supertonic 3 by Supertone Inc. is licensed under the BigScience OpenRAIL-M licence. By downloading and using it you agree to its use restrictions (Attachment A). You agree not to use the model:\n(a) in any way that violates any applicable law or regulation;\n…\nThe voices are machine generated; say so wherever you share their audio.",
         },
       };
+      break;
+    case "preview_voice":
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (Number(args?.id) <= stoppedPreview) throw "Voice preview stopped.";
+      if (!voiceReady || voiceInstalling) throw "Voice model unavailable.";
+      if (params.has("previewError")) throw "Could not generate voice preview.";
+      result = mockVoiceWav();
+      break;
+    case "stop_voice_preview":
+      stoppedPreview = Math.max(stoppedPreview, Number(args?.id));
       break;
     case "set_voice":
       if (args?.role === "radio") voiceChoice.radioVoice = String(args?.voice);

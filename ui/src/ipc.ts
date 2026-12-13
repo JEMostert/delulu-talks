@@ -164,6 +164,12 @@ export const getVoiceStatus = () => invoke<VoiceStatus>("get_voice_status");
 export const installVoiceModel = () => invoke<void>("install_voice_model");
 export const setVoice = (role: "agent" | "radio", voice: string) =>
   invoke<void>("set_voice", { role, voice });
+export type VoiceSample = { voice: string; lang: "en" | "nl"; text: string };
+export const previewVoice = (id: number, sample: VoiceSample) =>
+  invoke<ArrayBuffer>("preview_voice", { id, ...sample });
+export const stopVoicePreview = (id: number) =>
+  invoke<void>("stop_voice_preview", { id });
+export const onVoiceHidden = (stop: () => void) => listen("voice-hidden", stop);
 export const getCleanupStatus = () =>
   invoke<CleanupStatus>("get_cleanup_status");
 export const startCleanup = () => invoke<void>("start_cleanup");
