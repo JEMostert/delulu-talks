@@ -1,6 +1,6 @@
 //! Speech to text as the app and the daemon see it: the models, the language setting,
 //! speech prompts and the transcript. The engines themselves (Whisper through
-//! whisper.cpp, Parakeet Ultra through transcribe.cpp) run in `delulu-engine stt`, a process
+//! whisper.cpp, Parakeet Ultra and Cohere through transcribe.cpp) run in `delulu-engine stt`, a process
 //! of its own (crates/engine), so this crate links no ggml.
 use std::path::Path;
 
@@ -10,7 +10,7 @@ pub use prompt::{flipped, Prompt};
 /// The speech engines are rows of the shared model registry (`delulu-models`), which
 /// also downloads them. Whisper runs on the GPU and follows the language setting and
 /// context prompt; Parakeet Ultra runs on the GPU or the CPU and hears the language
-/// itself.
+/// itself. Cohere supports automatic detection or a single language hint.
 pub use delulu_models::{Engine as EngineKind, Model as ModelInfo, ModelFile};
 
 pub const DEFAULT_MODEL: &str = "large-v3-turbo-q5_0";
@@ -216,6 +216,41 @@ const PARAKEET_LANGUAGES: [(whatlang::Lang, &str); 24] = {
         (Ukr, "uk"),
     ]
 };
+/// Cohere auto mode accepts no allowlist and returns no language token.
+/// Keep its text-based history and cleanup labels within the supported set.
+const COHERE_LANGUAGES: [(whatlang::Lang, &str); 14] = {
+    use whatlang::Lang::*;
+    [
+        (Eng, "en"),
+        (Nld, "nl"),
+        (Fra, "fr"),
+        (Pol, "pl"),
+        (Deu, "de"),
+        (Cmn, "zh"),
+        (Ita, "it"),
+        (Jpn, "ja"),
+        (Spa, "es"),
+        (Kor, "ko"),
+        (Por, "pt"),
+        (Vie, "vi"),
+        (Ell, "el"),
+        (Ara, "ar"),
+    ]
+};
+
+/// A fixed language saved for Whisper may not be available in Cohere.
+/// Keep the saved setting intact and use auto mode in that case.
+pub fn cohere_hint(language: &Language) -> Option<&str> {
+    match language {
+        Language::Fixed(code) if COHERE_LANGUAGES.iter().any(|(_, id)| code == id) => Some(code),
+        _ => None,
+    }
+}
+
+pub fn guess_cohere_language(text: &str) -> Option<&'static str> {
+    guess_within(text, &COHERE_LANGUAGES)
+}
+
 /// Common short words that only one of Dutch and English uses ("is", "in", "we" and
 /// "me" are in both). Trigram detection often confuses the two on a short phrase.
 const DUTCH_WORDS: &[&str] = &[
@@ -236,13 +271,17 @@ const ENGLISH_WORDS: &[&str] = &[
 /// language needs whatlang to be sure; Dutch versus English goes by common words, then
 /// by whatlang choosing between just those two. None for text with no letters.
 pub fn guess_language(text: &str) -> Option<&'static str> {
+    guess_within(text, &PARAKEET_LANGUAGES)
+}
+
+fn guess_within(text: &str, languages: &[(whatlang::Lang, &'static str)]) -> Option<&'static str> {
     let code = |lang| {
-        PARAKEET_LANGUAGES
+        languages
             .iter()
             .find(|(l, _)| *l == lang)
             .map(|(_, code)| *code)
     };
-    let guess = whatlang::Detector::with_allowlist(PARAKEET_LANGUAGES.map(|(l, _)| l).to_vec())
+    let guess = whatlang::Detector::with_allowlist(languages.iter().map(|(l, _)| *l).collect())
         .detect(text);
     if let Some(info) = &guess {
         if info.is_reliable() && !matches!(info.lang(), whatlang::Lang::Nld | whatlang::Lang::Eng) {
@@ -296,6 +335,26 @@ mod tests {
         assert!(replaces_on_disk(&dir, ultra).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+    #[test]
+    fn cohere_only_requests_supported_languages() {
+        for (_, code) in COHERE_LANGUAGES {
+            assert!(LANGUAGES.iter().any(|(id, _)| *id == code));
+            assert_eq!(cohere_hint(&Language::Fixed(code.into())), Some(code));
+        }
+        assert_eq!(cohere_hint(&Language::Fixed("fi".into())), None);
+        assert_eq!(cohere_hint(&Language::Auto(vec!["en".into()])), None);
+        assert_eq!(guess_cohere_language("123!"), None);
+        assert_eq!(
+            guess_cohere_language("Kun je dit even nakijken?"),
+            Some("nl")
+        );
+        assert_eq!(guess_cohere_language("Please check the file."), Some("en"));
+        assert_eq!(
+            guess_cohere_language("これは日本語の文章です。"),
+            Some("ja")
+        );
+    }
+
     #[test]
     fn guesses_parakeet_language() {
         assert_eq!(guess_language("Blokkeer mijn kaart."), Some("nl"));

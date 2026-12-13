@@ -48,6 +48,7 @@ fn every_page_the_app_links_to_opens() {
         "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF",
         "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/blob/666ac70204440867d8c01ba4b119cc79c95b370a/LICENSE",
         "https://creativecommons.org/licenses/by/4.0/",
+        "https://www.apache.org/licenses/LICENSE-2.0",
         "https://creativecommons.org/licenses/by-nc/4.0/",
         "https://ai.google.dev/gemma/docs/gemma_4_license",
     ] {

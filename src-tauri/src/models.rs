@@ -5,7 +5,7 @@ use super::*;
 pub(crate) struct ModelStatus {
     id: &'static str,
     label: &'static str,
-    /// "whisper" or "parakeet".
+    /// Speech engine family from the model registry.
     engine: &'static str,
     bytes: u64,
     downloaded: bool,

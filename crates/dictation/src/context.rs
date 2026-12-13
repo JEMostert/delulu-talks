@@ -46,9 +46,12 @@ impl Context {
         settings: &Settings,
         vocabulary: impl FnOnce() -> Vocabulary,
     ) -> Option<Prompt> {
-        if delulu_stt::model_info(&settings.model)
-            .is_some_and(|m| m.engine == delulu_stt::EngineKind::Parakeet)
-        {
+        let engine = delulu_stt::model_info(&settings.model).map(|m| m.engine);
+        // Cohere accepts a language hint only. Cleanup still uses the shelves.
+        if engine == Some(delulu_stt::EngineKind::Cohere) {
+            return None;
+        }
+        if engine == Some(delulu_stt::EngineKind::Parakeet) {
             // Use the same bounded list the vocabulary UI counts as in use.
             // Deduplicate *inside* the cap. active_terms() compares all pairs
             // across up to 6,400 terms, even though only the first 100 fit.
@@ -247,6 +250,23 @@ mod tests {
         );
         settings.smart_context = false;
         assert_eq!(context.speech_prompt(&settings, vocabulary), None);
+    }
+
+    #[test]
+    fn cohere_does_not_read_shelves_or_previous_text_for_recognition() {
+        let context = Context::default();
+        context.remember(Some("gaming".into()), "This stays out of Cohere.");
+        for model in [&delulu_models::COHERE_2, &delulu_models::COHERE_NANO] {
+            let settings = Settings {
+                model: model.id.into(),
+                smart_context: true,
+                ..Settings::default()
+            };
+            assert_eq!(
+                context.speech_prompt(&settings, || panic!("unused vocabulary")),
+                None
+            );
+        }
     }
 
     #[test]
