@@ -53,6 +53,8 @@ handy-computer) at `275cd50` (v0.4.2) that its library needs: `CMakeLists.txt`,
 `THIRD-PARTY-LICENSES.md`. Its own ggml, tests, examples and bindings are left out.
 `crates/transcribe` builds it and wraps the few calls `delulu-engine stt` makes.
 
+The patch also backports [native vocabulary scoring and its test](../crates/transcribe/README.md) from upstream `35d8617`.
+
 transcribe.cpp pins ggml-org/ggml `d7cb574` (0.26.0) plus four downstream patches.
 Apart from those patches, that ggml is the one llama-cpp-sys-2 0.1.160 builds, so
 the library is built against the engine's ggml like whisper.cpp. `transcribe.cpp.patch`:

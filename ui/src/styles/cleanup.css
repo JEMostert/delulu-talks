@@ -340,6 +340,7 @@
   border-bottom: 1px solid var(--line);
 }
 .shelf-import textarea.text-field {
+  font-family: inherit;
   display: block;
   width: 100%;
   height: 94px;
