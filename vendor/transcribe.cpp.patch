@@ -30,6 +30,111 @@ diff -ruN a/src/CMakeLists.txt b/src/CMakeLists.txt
      transcribe-unicode.cpp
      transcribe-unicode-data.cpp
      transcribe-debug.cpp
+@@ -51,6 +52,14 @@
+     arch/cohere/weights.cpp
+     arch/cohere/encoder.cpp
+     arch/cohere/decoder.cpp
++    arch/cohere_v2/model.cpp
++    arch/cohere_v2/capabilities.cpp
++    arch/cohere_v2/weights.cpp
++    arch/cohere_v2/encoder.cpp
++    arch/cohere_v2/decoder.cpp
++    arch/cohere_v2/longform.cpp
++    arch/cohere_v2/text.cpp
++    arch/cohere_v2/align.cpp
+     arch/canary/model.cpp
+     arch/canary/capabilities.cpp
+     arch/canary/weights.cpp
+diff -ruN a/src/arch/cohere_v2/capabilities.cpp b/src/arch/cohere_v2/capabilities.cpp
+--- a/src/arch/cohere_v2/capabilities.cpp
++++ b/src/arch/cohere_v2/capabilities.cpp
+@@ -20,7 +20,6 @@
+
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_CANCELLATION, true);
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_LONG_FORM, true);
+-    transcribe::set_feature(&model, TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE, true);
+ }
+
+ }  // namespace transcribe::cohere_v2
+diff -ruN a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -342,8 +342,6 @@
+ // Load / session
+ // ---------------------------------------------------------------------------
+
+-extern transcribe_status load_header(Loader &, const transcribe_model_load_params *, transcribe_model **);
+-extern transcribe_status load_weights(Loader &, const transcribe_model_load_params *, transcribe_model *);
+ extern transcribe_status init_context(transcribe_model *, const transcribe_session_params *, transcribe_session **);
+ extern transcribe_status run(transcribe_session *, const float *, int, const transcribe_run_params *);
+ extern transcribe_status run_batch(transcribe_session *,
+@@ -352,10 +350,8 @@
+                                    int,
+                                    const transcribe_run_params *);
+
+-transcribe_status load_header(Loader &                             loader,
+-                              const transcribe_model_load_params * params,
+-                              transcribe_model **                  out_model) {
+-    (void) params;
++transcribe_status load(Loader & loader, const transcribe_model_load_params * params, transcribe_model ** out_model) {
++    const int64_t t_load_start = ggml_time_us();
+     auto m     = std::make_unique<CohereV2Model>();
+     m->arch    = &arch;
+     m->variant = loader.variant().empty() ? std::string("cohere-transcribe-2.0") : loader.variant();
+@@ -388,13 +384,6 @@
+     // included; lowered, never raised, by the session n_ctx) bounds each
+     // piece's transcript; reaching it is reported as OUTPUT_TRUNCATED.
+
+-    *out_model = m.release();
+-    return TRANSCRIBE_OK;
+-}
+-
+-transcribe_status load_weights(Loader & loader, const transcribe_model_load_params * params, transcribe_model * model) {
+-    auto * m = static_cast<CohereV2Model *>(model);
+-
+     // Mel frontend (the reference CohereAsrFeatureExtractor, dither off).
+     {
+         const HParams &       hp = m->hparams;
+@@ -463,6 +452,8 @@
+     if (const auto st = pack_weights(*m); st != TRANSCRIBE_OK) {
+         return st;
+     }
++    m->t_load_us = ggml_time_us() - t_load_start;
++    *out_model   = m.release();
+     return TRANSCRIBE_OK;
+ }
+
+@@ -524,18 +515,8 @@
+
+     // Prompt: prefix + style + language (P apply_transcription_request).
+     rc.prompt = hp.prompt_prefix_ids;
+-    std::string style;
+-    switch (params != nullptr ? params->transcript_style : TRANSCRIBE_TRANSCRIPT_STYLE_DEFAULT) {
+-        case TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM:
+-            style = "verbatim";
+-            break;
+-        case TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN:
+-            style = "clean";
+-            break;
+-        default:
+-            style = hp.prompt_default_style;
+-            break;
+-    }
++    // Delulu: v0.4.2 has no transcript_style option. Always request verbatim.
++    const std::string style = "verbatim";
+     int32_t style_id = -1;
+     for (size_t i = 0; i < hp.prompt_styles.size(); ++i) {
+         if (hp.prompt_styles[i] == style) {
+@@ -1565,8 +1546,7 @@
+
+ extern const Arch arch = {
+     /* .name             = */ "cohere_v2",
+-    /* .load_header      = */ load_header,
+-    /* .load_weights     = */ load_weights,
++    /* .load             = */ load,
+     /* .init_context     = */ init_context,
+     /* .run              = */ run,
+     /* .run_batch        = */ run_batch,
 diff -ruN a/src/arch/parakeet/decoder.cpp b/src/arch/parakeet/decoder.cpp
 --- a/src/arch/parakeet/decoder.cpp
 +++ b/src/arch/parakeet/decoder.cpp
@@ -393,6 +498,29 @@ diff -ruN a/src/arch/parakeet/parakeet.h b/src/arch/parakeet/parakeet.h
 
      // Multitalker bundle scratch: streaming-diarizer AOSC/FIFO state for
      // the embedded sortformer forward (diarize=ON runs only).
+diff -ruN a/src/transcribe-arch.cpp b/src/transcribe-arch.cpp
+--- a/src/transcribe-arch.cpp
++++ b/src/transcribe-arch.cpp
+@@ -22,6 +22,10 @@
+ extern const Arch arch;
+ }
+
++namespace cohere_v2 {
++extern const Arch arch;
++}
++
+ namespace canary {
+ extern const Arch arch;
+ }
+@@ -108,7 +112,7 @@
+         &voxtral_realtime::arch, &canary_qwen::arch, &whisper::arch,    &moonshine::arch,    &moonshine_streaming::arch,
+         &sensevoice::arch,       &funasr_nano::arch, &gigaam::arch,     &granite::arch,      &granite_nar::arch,
+         &medasr::arch,           &moss::arch,        &sortformer::arch, &granite5_ctc::arch, &ecapa_tdnn::arch,
+-        &silero_vad::arch,
++        &silero_vad::arch,       &cohere_v2::arch,
+     };
+     constexpr size_t k_n = sizeof(k_archs) / sizeof(k_archs[0]);
+
 diff -ruN a/src/transcribe-phrase-boost.cpp b/src/transcribe-phrase-boost.cpp
 --- a/src/transcribe-phrase-boost.cpp
 +++ b/src/transcribe-phrase-boost.cpp

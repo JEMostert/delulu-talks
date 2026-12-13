@@ -1,10 +1,6 @@
-//! Parakeet Ultra (Moondream's post-trained Parakeet TDT 0.6B v3) through the vendored
-//! transcribe.cpp v0.4.2 (`vendor/transcribe.cpp`, MIT), built against
-//! delulu-engine's one ggml. Only `delulu-engine stt` links this crate.
-//!
-//! The model takes 16 kHz mono audio and returns punctuated, cased text. It cuts
-//! long recordings at pauses itself (its own voice-activity head), accepts vocabulary phrases
-//! and does not say which language it heard.
+//! Parakeet Ultra and Cohere Transcribe 2 (including Nano) on 16 kHz mono
+//! audio through the vendored transcribe.cpp and delulu-engine's shared ggml.
+//! Only `delulu-engine stt` links this crate.
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr::NonNull;
@@ -21,18 +17,20 @@ struct Handle {
 type AbortCallback = unsafe extern "C" fn(*mut c_void) -> bool;
 
 extern "C" {
-    fn delulu_ultra_load(
+    fn delulu_transcribe_load(
         path: *const c_char,
+        arch: *const c_char,
         gpu: bool,
         threads: c_int,
         out: *mut *mut Handle,
         err: *mut c_char,
         len: usize,
     ) -> c_int;
-    fn delulu_ultra_run(
+    fn delulu_transcribe_run(
         handle: *mut Handle,
         samples: *const f32,
         n: c_int,
+        language: *const c_char,
         vocabulary: *const *const c_char,
         n_vocabulary: i32,
         abort: Option<AbortCallback>,
@@ -41,8 +39,8 @@ extern "C" {
         err: *mut c_char,
         len: usize,
     ) -> c_int;
-    fn delulu_ultra_backend(handle: *const Handle) -> *const c_char;
-    fn delulu_ultra_free(handle: *mut Handle);
+    fn delulu_transcribe_backend(handle: *const Handle) -> *const c_char;
+    fn delulu_transcribe_free(handle: *mut Handle);
     /// `sizeof(struct ggml_tensor)` as transcribe.cpp was compiled (layout.c).
     fn delulu_transcribe_tensor_size() -> usize;
     fn ggml_tensor_overhead() -> usize;
@@ -73,13 +71,14 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// A loaded model with its session; one run at a time.
-pub struct Ultra {
+struct Model {
     handle: NonNull<Handle>,
     gpu: bool,
 }
 
-// The handle is only ever used through `&mut self` (and freed in Drop).
-unsafe impl Send for Ultra {}
+// SAFETY: Model uniquely owns the handle. Runs require exclusive access,
+// and the handle is freed once in Drop.
+unsafe impl Send for Model {}
 
 fn message(buffer: &[c_char]) -> String {
     // SAFETY: the shim always NUL-terminates the buffer (snprintf) or leaves it zeroed.
@@ -88,10 +87,74 @@ fn message(buffer: &[c_char]) -> String {
         .into_owned()
 }
 
+/// Parakeet Ultra, with per-clip vocabulary boosting.
+pub struct Ultra(Model);
+
 impl Ultra {
-    /// Loads the GGUF at `path` on the graphics card (Vulkan) when `gpu`, else on
-    /// the processor, with `threads` CPU threads.
+    /// Load a Parakeet GGUF with the requested GPU or CPU backend.
     pub fn load(path: &Path, gpu: bool, threads: usize) -> Result<Self, Error> {
+        Model::load(path, c"parakeet", gpu, threads).map(Self)
+    }
+
+    pub fn on_gpu(&self) -> bool {
+        self.0.gpu
+    }
+
+    /// The device name reported by transcribe.cpp, such as "Vulkan0" or "CPU".
+    pub fn backend(&self) -> String {
+        self.0.backend()
+    }
+
+    /// Decode 16 kHz mono audio, biasing toward these phrases for this run only.
+    /// `abort` is asked between decoding steps.
+    pub fn transcribe(
+        &mut self,
+        samples: &[f32],
+        vocabulary: &[String],
+        abort: impl FnMut() -> bool,
+    ) -> Result<String, Error> {
+        self.0
+            .run(samples, None, &vocabulary_strings(vocabulary), abort)
+    }
+}
+
+/// Cohere Transcribe 2 or Nano, with verbatim output.
+pub struct Cohere(Model);
+
+impl Cohere {
+    /// Load a Cohere Transcribe 2 GGUF with the requested GPU or CPU backend.
+    pub fn load(path: &Path, gpu: bool, threads: usize) -> Result<Self, Error> {
+        Model::load(path, c"cohere_v2", gpu, threads).map(Self)
+    }
+
+    pub fn on_gpu(&self) -> bool {
+        self.0.gpu
+    }
+
+    /// The device name reported by transcribe.cpp, such as "Metal" or "CPU".
+    pub fn backend(&self) -> String {
+        self.0.backend()
+    }
+
+    /// Decode 16 kHz mono audio with a model language code (e.g. `"en"`).
+    /// `None` lets the model choose for this clip. Cancellation is polled
+    /// between decoding steps.
+    pub fn transcribe(
+        &mut self,
+        samples: &[f32],
+        language: Option<&str>,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<String, Error> {
+        let language = language
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| Error::Run("language contains a NUL byte".into()))?;
+        self.0.run(samples, language.as_deref(), &[], cancelled)
+    }
+}
+
+impl Model {
+    fn load(path: &Path, arch: &CStr, gpu: bool, threads: usize) -> Result<Self, Error> {
         if !tensor_layout_matches() {
             return Err(Error::Load(
                 "delulu-engine was built with a ggml whose GGML_MAX_NAME differs from \
@@ -106,8 +169,9 @@ impl Ultra {
         let mut err = [0 as c_char; 256];
         // SAFETY: valid C string and out pointers; the shim writes at most `len` bytes.
         let status = unsafe {
-            delulu_ultra_load(
+            delulu_transcribe_load(
                 path.as_ptr(),
+                arch.as_ptr(),
                 gpu,
                 threads as c_int,
                 &mut handle,
@@ -121,25 +185,18 @@ impl Ultra {
         }
     }
 
-    /// True when the model runs on the graphics card.
-    pub fn on_gpu(&self) -> bool {
-        self.gpu
-    }
-
-    /// transcribe.cpp's name for the device, like "Vulkan0" or "CPU".
-    pub fn backend(&self) -> String {
+    fn backend(&self) -> String {
         // SAFETY: the shim returns a string owned by the model, never NULL.
-        unsafe { CStr::from_ptr(delulu_ultra_backend(self.handle.as_ptr())) }
+        unsafe { CStr::from_ptr(delulu_transcribe_backend(self.handle.as_ptr())) }
             .to_string_lossy()
             .into_owned()
     }
 
-    /// Decode 16 kHz mono audio, biasing toward these phrases for this run only.
-    /// `abort` is asked between decoding steps.
-    pub fn transcribe(
+    fn run(
         &mut self,
         samples: &[f32],
-        vocabulary: &[String],
+        language: Option<&CStr>,
+        terms: &[CString],
         mut abort: impl FnMut() -> bool,
     ) -> Result<String, Error> {
         unsafe extern "C" fn trampoline(user: *mut c_void) -> bool {
@@ -148,7 +205,6 @@ impl Ultra {
             abort()
         }
         let n = c_int::try_from(samples.len()).map_err(|_| Error::Run("clip too long".into()))?;
-        let terms = vocabulary_strings(vocabulary);
         let pointers: Vec<_> = terms.iter().map(|term| term.as_ptr()).collect();
         let count =
             i32::try_from(pointers.len()).map_err(|_| Error::Run("too many terms".into()))?;
@@ -156,13 +212,14 @@ impl Ultra {
         let mut text = std::ptr::null();
         let mut err = [0 as c_char; 256];
         // SAFETY: `samples` holds `n` floats; the callback and its data outlive the
-        // call, after which the shim removes the callback. Both the pointer array
-        // and its backing C strings live through the synchronous transcribe_run.
+        // call, after which the shim removes the callback. All C strings and
+        // the pointer array live through the synchronous transcribe_run.
         let status = unsafe {
-            delulu_ultra_run(
+            delulu_transcribe_run(
                 self.handle.as_ptr(),
                 samples.as_ptr(),
                 n,
+                language.map_or(std::ptr::null(), CStr::as_ptr),
                 if pointers.is_empty() {
                     std::ptr::null()
                 } else {
@@ -199,10 +256,10 @@ fn vocabulary_strings(vocabulary: &[String]) -> Vec<CString> {
         .collect()
 }
 
-impl Drop for Ultra {
+impl Drop for Model {
     fn drop(&mut self) {
-        // SAFETY: the handle came from delulu_ultra_load and is freed once.
-        unsafe { delulu_ultra_free(self.handle.as_ptr()) }
+        // SAFETY: the handle came from delulu_transcribe_load and is freed once.
+        unsafe { delulu_transcribe_free(self.handle.as_ptr()) }
     }
 }
 
@@ -276,12 +333,15 @@ mod tests {
 
     #[test]
     fn a_missing_model_is_a_load_error() {
-        let err = Ultra::load(Path::new("/nonexistent/parakeet-ultra.gguf"), false, 1)
-            .err()
-            .expect("no model there");
-        assert!(
-            matches!(err, Error::Load(ref m) if !m.is_empty()),
-            "{err:?}"
-        );
+        let path = Path::new("/nonexistent/model.gguf");
+        for err in [
+            Ultra::load(path, false, 1).err(),
+            Cohere::load(path, false, 1).err(),
+        ] {
+            assert!(
+                matches!(err, Some(Error::Load(ref m)) if !m.is_empty()),
+                "{err:?}"
+            );
+        }
     }
 }

@@ -2,7 +2,7 @@
 name = "delulu-transcribe"
 version.workspace = true
 edition.workspace = true
-description = "Parakeet Ultra speech to text through the vendored transcribe.cpp, built against delulu-engine's one ggml."
+description = "Parakeet Ultra and Cohere Transcribe 2 speech to text through the vendored transcribe.cpp, built against delulu-engine's one ggml."
 links = "delulu_transcribe"
 
 [dependencies]

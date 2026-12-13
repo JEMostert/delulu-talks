@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Vendored transcribe.cpp: the upstream files the library needs (no ggml,
-# examples or bindings), plus transcribe.cpp.patch (shared ggml, Parakeet
-# phrase boosting and its unit test, see crates/transcribe/README.md).
+# examples or bindings), with the Cohere v2 family from COHERE_REV and
+# transcribe.cpp.patch (see crates/transcribe/README.md).
 #
-#   vendor/transcribe.cpp.sh verify    upstream REV + patch == vendor/transcribe.cpp
+#   vendor/transcribe.cpp.sh verify    pinned sources + patch == vendor/transcribe.cpp
 #   vendor/transcribe.cpp.sh test      run the native phrase boosting test
 #   vendor/transcribe.cpp.sh diff      write the patch again from vendor/transcribe.cpp
 #
@@ -12,17 +12,23 @@
 set -euo pipefail
 
 REV=275cd50d2c4104c204009a197ac091b9687668e5 # v0.4.2
+COHERE_REV=fcdf11ce393741db1bf7a84c9d3b6d74c6684866 # v0.6.0
 PATHS=(CMakeLists.txt cmake include src LICENSE THIRD-PARTY-LICENSES.md)
 
 here=$(cd "$(dirname "$0")" && pwd)
 dest="$here/transcribe.cpp"
 patch_file="$here/transcribe.cpp.patch"
 
-# The upstream files at REV into directory $1.
+extract() {
+    local out=$1 rev=$2
+    shift 2
+    timeout 300 curl -fsSL "https://codeload.github.com/handy-computer/transcribe.cpp/tar.gz/$rev" |
+        tar -xz -C "$out" --strip-components=1 "${@/#/transcribe.cpp-$rev/}"
+}
+
 upstream() {
-    local out=$1
-    timeout 300 curl -fsSL "https://codeload.github.com/handy-computer/transcribe.cpp/tar.gz/$REV" |
-        tar -xz -C "$out" --strip-components=1 "${PATHS[@]/#/transcribe.cpp-$REV/}"
+    extract "$1" "$REV" "${PATHS[@]}"
+    extract "$1" "$COHERE_REV" src/arch/cohere_v2
 }
 
 case ${1:-} in
@@ -39,7 +45,7 @@ verify)
     upstream "$out"
     patch -s -p1 -d "$out" --no-backup-if-mismatch <"$patch_file"
     diff -r "$out" "$dest"
-    echo "vendor/transcribe.cpp matches $REV plus transcribe.cpp.patch"
+    echo "vendor/transcribe.cpp matches $REV with cohere_v2 from $COHERE_REV plus transcribe.cpp.patch"
     ;;
 diff)
     out=$(mktemp -d)
