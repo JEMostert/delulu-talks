@@ -44,6 +44,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             .to_vec(),
     };
     let language = Language::Auto(allowed);
+    // Opt in with an exported shelf (one phrase per line). As in the app,
+    // Parakeet receives no previous sentence and never reads the user's database.
+    let prompt = match std::env::var_os("DELULU_PARAKEET_SHELF") {
+        Some(file)
+            if delulu_stt::model_info(&id)
+                .is_some_and(|m| m.engine == delulu_stt::EngineKind::Parakeet) =>
+        {
+            let terms = std::fs::read_to_string(file)?
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            Some(delulu_stt::Prompt {
+                vocabulary: delulu_cleanup::vocabulary_terms(&terms),
+                ..Default::default()
+            })
+        }
+        _ => None,
+    };
     let (loaded, load_result) = mpsc::channel();
     let (jobs, rx) = mpsc::channel();
     std::thread::spawn(move || engine_thread(Host { dir, loaded }, rx));
@@ -68,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         jobs.send(EngineJob::Transcribe(
             samples,
             language.clone(),
-            None,
+            prompt.clone(),
             reply,
         ))?;
         let result = runtime.block_on(answer)??;

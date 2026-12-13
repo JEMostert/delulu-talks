@@ -27,6 +27,10 @@ jobs:
           key: ggml-max-name
       - run: bun install --frozen-lockfile
       - run: bash scripts/test-linux-updater.sh
+      - name: Check native phrase scoring and dictation benchmark
+        run: |
+          bash vendor/transcribe.cpp.sh test
+          python3 -m unittest discover -s scripts -p 'test_bench_dictation.py'
       - name: Generated TypeScript protocol types are current
         run: cargo test -p delulu-proto --locked --test generated
       - run: bun run typecheck && bun run format:check && bun test ui && bun run build:web

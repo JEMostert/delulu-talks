@@ -144,6 +144,7 @@ def benchmark(args):
         raise ValueError("choose an empty directory for results")
     results = {
         "repetitions": args.repetitions,
+        "parakeet_shelf_supplied": "DELULU_PARAKEET_SHELF" in os.environ,
         "delulu_allowed": os.environ.get("DELULU_ALLOWED", "nl,en"),
         "cases": list(cases.values()), "engines": {},
     }

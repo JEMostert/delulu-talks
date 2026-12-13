@@ -28,7 +28,11 @@ DELULU_ENGINE="$PWD/target/release/delulu-engine" DELULU_ALLOWED=nl,en \
 Supply one or more distinct IDs supported by the build. The runner starts
 one bench process per ID, sequentially, with the full manifest repeated in
 order. It includes the first transcription and every subsequent pass. The
-example uses automatic language selection without a context prompt. Models
+example uses automatic language selection without a context prompt. For a
+second run with Parakeet phrase boosting, save **Copy shelf** as a UTF-8
+file with one term per line. Set `DELULU_PARAKEET_SHELF` to that path for
+the command and use another output directory. The report records whether
+a shelf was supplied and omits the list itself. Whisper ignores this option. Models
 differ in how they use `DELULU_ALLOWED`.
 
 Use an empty directory for each run. Logs are `engine-1.stdout`,
