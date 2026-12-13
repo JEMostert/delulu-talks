@@ -229,6 +229,7 @@ pub async fn deliver_and_save(
     let released = ports.wait_release().await;
     let delivery_start = Instant::now();
     let insert = ports.deliver(&text, settings.insert, !released).await;
+    let delivered_at = Instant::now();
     let entry = match entry {
         Ok(entry) => entry,
         Err(e) => {
@@ -238,7 +239,7 @@ pub async fn deliver_and_save(
             };
         }
     };
-    let total = total_ms(start, req.was_held, ports.last_release(), Instant::now());
+    let total = total_ms(start, req.was_held, ports.last_release(), delivered_at);
     let entry = match ports.set_total_ms(&entry.id, total) {
         Ok(updated) => updated,
         Err(e) => {
@@ -251,8 +252,8 @@ pub async fn deliver_and_save(
         transcript.audio_ms,
         transcript.elapsed_ms,
         entry.cleanup_ms.map_or("-".into(), |ms| ms.to_string()),
-        delivery_start.elapsed().as_millis(),
-        start.elapsed().as_millis(),
+        delivered_at.duration_since(delivery_start).as_millis(),
+        total,
         transcript.language,
         entry.model,
         entry.topic.as_deref().unwrap_or("-"),
@@ -465,6 +466,11 @@ mod tests {
         let total = app.history.borrow()[0].total_ms;
         assert!((500..1500).contains(&total), "total {total} ms");
         assert_eq!(event.entry.total_ms, total);
+        assert!(app
+            .logs
+            .borrow()
+            .iter()
+            .any(|line| line.contains(&format!(" total={total}ms "))));
     }
 
     #[tokio::test]
