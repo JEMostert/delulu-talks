@@ -76,9 +76,12 @@ export function Vocabulary({ state }: { state: AppState }) {
             {vocabulary.usedTerms} of {vocabulary.activeTerms} terms used
           </Tag>
         )}
-        {state.models.some(
-          (m) => m.id === settings.model && m.engine === "parakeet",
-        ) && (
+        {state.modelProps.selectedModel?.engine === "cohere" && (
+          <Tag tip="With Cohere, turn on Clean up text in Dictate to use terms from enabled shelves.">
+            Cleanup only
+          </Tag>
+        )}
+        {state.modelProps.selectedModel?.engine === "parakeet" && (
           <Tag
             tone="ok"
             tip="Parakeet uses terms on enabled shelves during recognition, even with cleanup off."

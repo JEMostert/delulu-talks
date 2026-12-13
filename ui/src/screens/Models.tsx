@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as ipc from "../ipc";
+import { speechName } from "../speech";
 import { IconButton, Segmented, Tag } from "../components/Controls";
 import { Icon } from "../components/Icon";
 import { errorText, type AppState } from "../state";
@@ -48,16 +49,6 @@ const lmOf: Record<string, ipc.AceLm> = {
   "ace-step-1.5-lm-0.6b": "0.6b",
   "ace-step-1.5-lm-4b": "4b",
 };
-
-/** "Large v3 Turbo (recommended)" → name "Whisper Large v3 Turbo", tip "recommended". */
-function speechName(m: ipc.ModelStatus) {
-  const match = /^(.*?)\s*\((.*)\)$/.exec(m.label);
-  const base = match ? match[1] : m.label;
-  return {
-    name: m.engine === "whisper" ? `Whisper ${base}` : base,
-    tip: match?.[2],
-  };
-}
 
 const percentOf = (done: number, total: number) =>
   total ? Math.round((done / total) * 100) : null;
@@ -139,6 +130,7 @@ export function Models({ state }: { state: AppState }) {
         <>
           {error && <Failed error={error} />}
           <Download
+            model={name}
             licence={m.license}
             retry={Boolean(error)}
             disabled={downloading}

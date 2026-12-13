@@ -1,4 +1,5 @@
 import type * as ipc from "../ipc";
+import { speechEngines } from "../speech";
 import { IconButton, Line, Segmented, Select } from "./Controls";
 import { Icon } from "./Icon";
 export type ModelProps = {
@@ -16,20 +17,6 @@ export type ModelProps = {
   cancel: () => Promise<void>;
 };
 const megabytes = (bytes: number) => `${Math.round(bytes / 1000000)} MB`;
-const engines: { value: ipc.Engine; label: string; about: string }[] = [
-  {
-    value: "whisper",
-    label: "Whisper",
-    about:
-      "Most accurate. Runs on your graphics card and follows your language setting and recent context.",
-  },
-  {
-    value: "parakeet",
-    label: "Parakeet",
-    about:
-      "Fastest. Parakeet Ultra runs on your graphics card or the processor and recognizes 25 European languages automatically. Enabled vocabulary terms help it recognize names and jargon.",
-  },
-];
 /** What both layouts of the speech model control need to know. */
 function useSpeechModel({
   settings,
@@ -45,14 +32,17 @@ function useSpeechModel({
   // A failed download belongs to its model, not to the one picked after it.
   const error = progress?.id === settings?.model ? progress?.error : null;
   const engine = selectedModel?.engine ?? "whisper";
+  const engines = speechEngines.filter((e) =>
+    models.some((m) => m.engine === e.value),
+  );
   const engineModels = models.filter((m) => m.engine === engine);
-  // A downloaded model of the other engine first, so switching back is instant.
+  // A downloaded model of the requested engine first, so switching back is instant.
   const switchTo = (next: ipc.Engine) => {
     const choices = models.filter((m) => m.engine === next);
     const pick = choices.find((m) => m.downloaded) ?? choices[0];
     if (pick && pick.id !== settings?.model) void update("model", pick.id);
   };
-  return { percent, error, engine, engineModels, switchTo };
+  return { percent, error, engine, engines, engineModels, switchTo };
 }
 
 /** The speech model as compact setting lines: engine, model, download. */
@@ -68,7 +58,7 @@ export function ModelLines(props: ModelProps & { onModels: () => void }) {
     cancel,
     onModels,
   } = props;
-  const { percent, error, engine, engineModels, switchTo } =
+  const { percent, error, engine, engines, engineModels, switchTo } =
     useSpeechModel(props);
   const about = engines.find((e) => e.value === engine)?.about;
   return (
@@ -161,19 +151,22 @@ function LicenceTag({ model }: { model: ipc.ModelStatus }) {
   const tip = model.credit
     ? `${model.credit}. ${model.license} licence`
     : `${model.license} licence`;
+  // Leave the full variant name visible in the compact model picker.
+  const compact = model.engine === "cohere";
+  const className = compact ? "speech-licence" : "tag plain";
   return model.licenseUrl ? (
     <a
-      className="tag plain"
+      className={className}
       href={model.licenseUrl}
       target="_blank"
       rel="noreferrer"
       data-tip={tip}
     >
       {model.license}
-      <Icon name="external" size={11} />
+      {!compact && <Icon name="external" size={11} />}
     </a>
   ) : (
-    <span className="tag plain" data-tip={tip}>
+    <span className={className} data-tip={tip}>
       {model.license}
     </span>
   );
@@ -191,7 +184,7 @@ export function ModelControl(props: ModelProps) {
     download,
     cancel,
   } = props;
-  const { percent, error, engine, engineModels, switchTo } =
+  const { percent, error, engine, engines, engineModels, switchTo } =
     useSpeechModel(props);
   return (
     <div className="model">
@@ -206,9 +199,10 @@ export function ModelControl(props: ModelProps) {
       <p className="model-about">
         {engines.find((e) => e.value === engine)?.about}
       </p>
-      {engineModels.length > 1 && (
+      {engineModels.length > 1 ? (
         <Select
           id="model"
+          label="Speech model"
           value={settings?.model ?? ""}
           disabled={downloading}
           onChange={(value) => void update("model", value)}
@@ -219,6 +213,8 @@ export function ModelControl(props: ModelProps) {
             </option>
           ))}
         </Select>
+      ) : (
+        engine === "cohere" && <span>{selectedModel?.label}</span>
       )}
       {downloading ? (
         <div className="model-state">
@@ -270,9 +266,9 @@ export function ModelControl(props: ModelProps) {
           </button>
         </div>
       )}
-      {selectedModel?.credit && (
+      {selectedModel && (selectedModel.credit || engine === "cohere") && (
         <p className="model-note">
-          {selectedModel.credit}. Licence:{" "}
+          {selectedModel.credit && `${selectedModel.credit}. `}Licence:{" "}
           {selectedModel.licenseUrl ? (
             <a href={selectedModel.licenseUrl} target="_blank" rel="noreferrer">
               {selectedModel.license}
