@@ -330,15 +330,6 @@ pub(crate) fn delete_music_model(
 mod tests {
     use super::*;
 
-    /// The engines open the files by these names; the registry downloads them.
-    #[test]
-    fn registry_names_the_files_the_engines_open() {
-        assert_eq!(
-            crate::cleanup::CLEANUP_MODEL.file,
-            delulu_cleanup::MODEL_FILE
-        );
-    }
-
     /// A second download while one runs, or one with nothing missing, is refused
     /// without keeping the lock (the command then reads the status under it).
     #[test]

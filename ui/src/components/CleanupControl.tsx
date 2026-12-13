@@ -1,4 +1,5 @@
 import * as ipc from "../ipc";
+import { gigabytes } from "../useMusicModels";
 import { IconButton, Line, Switch, Tag, tipId } from "./Controls";
 import { Icon } from "./Icon";
 
@@ -63,7 +64,7 @@ export function CleanupControl({
             </span>
           ) : (
             <span className="model-note">
-              5.2 GB download, then it works offline
+              {gigabytes(status.totalBytes)} download, then it works offline
             </span>
           )}
           <button
@@ -136,7 +137,7 @@ export function CleanupLine({
           <button
             type="button"
             className="button primary small"
-            data-tip="5.2 GB, then it works offline"
+            data-tip={`${gigabytes(status.totalBytes)}, then it works offline`}
             onClick={() => void ipc.startCleanup().catch(onError)}
           >
             <Icon name="download" size={15} />

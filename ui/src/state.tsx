@@ -2,6 +2,8 @@ import { ModelControl } from "./components/ModelControl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as ipc from "./ipc";
 import { insertMessage, meterLevel, settingsPatch } from "./helpers";
+import { useCleanupModels } from "./useCleanupModels";
+import { gigabytes } from "./useMusicModels";
 import { useRadio } from "./useRadio";
 export type Page =
   "Dictate" | "Vocabulary" | "Delulu FM" | "Voice" | "Models" | "Settings";
@@ -25,6 +27,11 @@ export function useAppState() {
   const [progress, setProgress] = useState<ipc.ModelDownload>();
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
+  const cleanupModels = useCleanupModels(
+    page === "Models",
+    cleanupStatus,
+    setNotice,
+  );
   const [recovery, setRecovery] = useState<ipc.TranscriptEvent>();
   const [permission, setPermission] = useState<ipc.InsertStatus>();
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -146,11 +153,14 @@ export function useAppState() {
     if (
       settings?.firstRunDone &&
       !settings.cleanupModelOk &&
+      !cleanupStatus?.error &&
       cleanupStatus?.state === "missing" &&
       !localStorage.getItem("cleanup-notice")
     ) {
       localStorage.setItem("cleanup-notice", "1");
-      setNotice("New: text cleanup. Download it (5.2 GB) at Clean up text.");
+      setNotice(
+        `Download text cleanup (${gigabytes(cleanupStatus.totalBytes)}) at Clean up text.`,
+      );
     }
   }, [settings, cleanupStatus]);
   async function update<K extends keyof ipc.Settings>(
@@ -269,6 +279,7 @@ export function useAppState() {
   return {
     status,
     cleanupStatus,
+    cleanupModels,
     setStatus,
     settings,
     microphones,

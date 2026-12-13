@@ -56,6 +56,7 @@ export type Settings = {
   cleanup: boolean;
   /** Carry what recent dictations were about to the next one. */
   smartContext: boolean;
+  cleanupModel: string;
   cleanupModelOk: boolean;
   /** Show the optional Delulu FM radio. */
   radio: boolean;
@@ -97,7 +98,17 @@ export type VoiceStatus = {
   /** Shown before the download, as the model's licence requires. */
   terms: { name: string; url: string; credit: string; text: string };
 };
+export type CleanupModel = {
+  id: string;
+  label: string;
+  bytes: number;
+  license: string;
+  url: string;
+  downloaded: boolean;
+  default: boolean;
+};
 export type CleanupStatus = {
+  model: string;
   state: "off" | "missing" | "downloading" | "loading" | "ready" | "error";
   doneBytes: number;
   totalBytes: number;
@@ -170,6 +181,17 @@ export const previewVoice = (id: number, sample: VoiceSample) =>
 export const stopVoicePreview = (id: number) =>
   invoke<void>("stop_voice_preview", { id });
 export const onVoiceHidden = (stop: () => void) => listen("voice-hidden", stop);
+export const listCleanupModels = () =>
+  invoke<CleanupModel[]>("list_cleanup_models");
+export async function downloadCleanupModel(
+  id: string,
+  onProgress: (done: number) => void,
+) {
+  const progress = mock ? { onmessage: onProgress } : new Channel<number>();
+  progress.onmessage = onProgress;
+  await invoke("download_cleanup_model", { id, progress });
+}
+export const cancelCleanupModel = () => invoke<void>("cancel_cleanup_model");
 export const getCleanupStatus = () =>
   invoke<CleanupStatus>("get_cleanup_status");
 export const startCleanup = () => invoke<void>("start_cleanup");

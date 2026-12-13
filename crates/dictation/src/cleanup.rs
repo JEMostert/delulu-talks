@@ -6,14 +6,13 @@
 //! once Whisper has settled, restarts it once after a failure, downloads its model,
 //! and lends it to one dictation (or Delulu FM's writer) at a time.
 use delulu_cleanup::{Cleaner, CleanerKill};
+use delulu_models::Model;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Gemma 4 E4B, the text cleanup model.
-pub static CLEANUP_MODEL: delulu_models::ModelFile = delulu_models::GEMMA_4_E4B.files[0];
 /// The first Vulkan run compiles shaders.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a new helper waits for the previous one to be reaped.
@@ -33,6 +32,7 @@ const GAVE_UP: &str =
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupStatus {
+    pub model: &'static str,
     pub state: &'static str,
     pub done_bytes: u64,
     pub total_bytes: u64,
@@ -56,6 +56,7 @@ impl Drop for Live {
 
 #[derive(Clone)]
 pub(crate) struct Attempt {
+    model: &'static Model,
     id: u64,
     cancel: Arc<AtomicBool>,
 }
@@ -88,13 +89,29 @@ pub(crate) struct Action {
 #[derive(Clone, Copy)]
 /// What the settings and files ask of cleanup right now; the caller reads them.
 pub struct Want {
+    pub model: &'static Model,
     pub enabled: bool,
     pub first_run_done: bool,
     pub model_ok: bool,
     pub file_ready: bool,
 }
 
+impl Want {
+    pub fn from_store(store: &delulu_store::Store) -> Self {
+        let settings = store.settings();
+        let model = settings.cleanup_model();
+        Self {
+            model,
+            enabled: settings.cleanup,
+            first_run_done: store.state().first_run_done,
+            model_ok: settings.cleanup_model_ok,
+            file_ready: model.installed(&store.models_dir()),
+        }
+    }
+}
+
 pub(crate) struct Inner {
+    model: &'static Model,
     status: CleanupStatus,
     /// The idle helper. A dictation takes it out while cleaning.
     helper: Option<Helper>,
@@ -125,16 +142,18 @@ pub fn percent(done: u64, total: u64) -> u64 {
 }
 
 impl Inner {
-    fn new(enabled: bool, file_ready: bool) -> Self {
+    fn new(want: Want) -> Self {
         Inner {
+            model: want.model,
             status: CleanupStatus {
-                state: match (enabled, file_ready) {
+                model: want.model.id,
+                state: match (want.enabled, want.file_ready) {
                     (false, _) => "off",
                     (true, true) => "loading",
                     (true, false) => "missing",
                 },
                 done_bytes: 0,
-                total_bytes: CLEANUP_MODEL.bytes,
+                total_bytes: want.model.bytes,
                 error: None,
                 backend: None,
             },
@@ -194,6 +213,28 @@ impl Inner {
             ..Default::default()
         }
     }
+    /// Retire the old generation even when both files are already installed.
+    /// Keep the worker slot until any cancelled download has actually exited.
+    fn apply(&mut self, want: Want, explicit: bool) -> Action {
+        let changed = self.model.id != want.model.id;
+        let retired = changed.then(|| {
+            let retired = self.off().retired;
+            self.model = want.model;
+            self.status.model = want.model.id;
+            self.status.total_bytes = want.model.bytes;
+            retired
+        });
+        let mut action = if explicit {
+            self.start(want)
+        } else {
+            self.sync(want)
+        };
+        if let Some(retired) = retired {
+            action.retired = retired;
+        }
+        action
+    }
+
     fn sync(&mut self, want: Want) -> Action {
         if !want.enabled {
             return self.off();
@@ -239,6 +280,7 @@ impl Inner {
     fn start_download(&mut self) -> Action {
         self.next_attempt += 1;
         let attempt = Attempt {
+            model: self.model,
             id: self.next_attempt,
             cancel: Arc::new(AtomicBool::new(false)),
         };
@@ -419,14 +461,13 @@ pub struct Supervisor {
 }
 impl Supervisor {
     pub fn new(
-        enabled: bool,
-        file_ready: bool,
+        want: Want,
         models_dir: PathBuf,
         publish: Box<dyn Fn(CleanupStatus) + Send + Sync>,
         vocabulary: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     ) -> Arc<Self> {
         Arc::new(Supervisor {
-            inner: Mutex::new(Inner::new(enabled, file_ready)),
+            inner: Mutex::new(Inner::new(want)),
             live: Arc::new(AtomicUsize::new(0)),
             models_dir,
             helper: std::sync::OnceLock::new(),
@@ -488,12 +529,12 @@ impl Supervisor {
 
     /// Bring the helper and download in line with the settings.
     pub fn sync(self: &Arc<Self>, want: Want) {
-        let action = self.update(|i| i.sync(want));
+        let action = self.update(|i| i.apply(want, false));
         self.run(action);
     }
     /// `start_cleanup`: load the helper, or download the model first.
     pub fn start(self: &Arc<Self>, want: Want) {
-        let action = self.update(|i| i.start(want));
+        let action = self.update(|i| i.apply(want, true));
         self.run(action);
     }
     pub fn cancel_download(&self) {
@@ -560,7 +601,13 @@ impl Supervisor {
                 cleanup.update(|i| i.load_done(generation, Err(NO_HELPER.into())));
                 return;
             };
-            let model = cleanup.models_dir.join(CLEANUP_MODEL.file);
+            let model = {
+                let inner = cleanup.lock();
+                if !inner.is_current(generation) {
+                    return;
+                }
+                cleanup.models_dir.join(inner.model.path)
+            };
             let loaded = Instant::now();
             let result = Cleaner::start(&helper, &model, LOAD_TIMEOUT, |kill| {
                 let mut inner = cleanup.lock();
@@ -613,7 +660,7 @@ impl Supervisor {
     fn spawn_download(self: Arc<Self>, mut attempt: Attempt) {
         std::thread::spawn(move || loop {
             let dir = &self.models_dir;
-            let result = if delulu_models::GEMMA_4_E4B.installed(dir) {
+            let result = if attempt.model.installed(dir) {
                 Ok(())
             } else {
                 let id = attempt.id;
@@ -628,16 +675,12 @@ impl Supervisor {
                         (self.publish)(status);
                     }
                 };
-                delulu_models::download(
-                    dir,
-                    &delulu_models::GEMMA_4_E4B,
-                    &mut progress,
-                    &attempt.cancel,
+                delulu_models::download(dir, attempt.model, &mut progress, &attempt.cancel).map_err(
+                    |e| match e {
+                        delulu_models::Error::Cancelled => "Download cancelled".to_string(),
+                        e => format!("Download failed: {e}"),
+                    },
                 )
-                .map_err(|e| match e {
-                    delulu_models::Error::Cancelled => "Download cancelled".to_string(),
-                    e => format!("Download failed: {e}"),
-                })
             };
             if let Err(e) = &result {
                 eprintln!("cleanup download {}: {e}", attempt.id);
@@ -715,9 +758,16 @@ impl Supervisor {
         max_tokens: u32,
         sampling: delulu_cleanup::Sampling,
         timeout: Duration,
-    ) -> Result<String, GenerateError> {
-        let taken = self.lock().take();
-        let Some((mut helper, generation)) = taken else {
+    ) -> Result<(String, &'static str), GenerateError> {
+        // Credit the model that actually wrote this draft, even if the user
+        // changes models while the station is making the music.
+        let taken = {
+            let mut inner = self.lock();
+            inner
+                .take()
+                .map(|(h, generation)| (h, generation, inner.model.label))
+        };
+        let Some((mut helper, generation, writer)) = taken else {
             let status = self.status();
             return Err(match status.state {
                 // Borrowed by a dictation, or still loading.
@@ -737,7 +787,7 @@ impl Supervisor {
                 if output.truncated {
                     return Err(GenerateError::Writer("the writer ran out of room".into()));
                 }
-                Ok(output.text)
+                Ok((output.text, writer))
             }
             Err(e) => {
                 drop(helper);
@@ -796,6 +846,7 @@ mod tests {
 
     fn want(file_ready: bool) -> Want {
         Want {
+            model: &delulu_models::GEMMA_4_E4B,
             enabled: true,
             first_run_done: true,
             model_ok: true,
@@ -805,12 +856,12 @@ mod tests {
 
     #[test]
     fn download_attempts_are_gated_by_id() {
-        let mut i = Inner::new(true, false);
+        let mut i = Inner::new(want(false));
         i.whisper_settled = true;
         let first = i.sync(want(false)).download.expect("auto download");
         assert_eq!(i.status.state, "downloading");
         // Progress is published only on whole-percent changes.
-        let total = CLEANUP_MODEL.bytes;
+        let total = first.model.bytes;
         assert!(i.progress(first.id, total / 100 + 1, total));
         assert!(!i.progress(first.id, total / 100 + 2, total));
         // The automatic download runs once per session.
@@ -833,8 +884,30 @@ mod tests {
     }
 
     #[test]
+    fn changing_models_cancels_the_old_download_and_ignores_its_result() {
+        let mut i = Inner::new(want(false));
+        i.whisper_settled = true;
+        let old = i.apply(want(false), false).download.unwrap();
+        let smaller = Want {
+            model: &delulu_models::GEMMA_4_E2B,
+            model_ok: false,
+            ..want(false)
+        };
+        assert!(i.apply(smaller, false).download.is_none());
+        assert!(old.cancel.load(Ordering::SeqCst));
+        assert_eq!(i.status.state, "missing");
+        assert_eq!(i.status.model, smaller.model.id);
+        assert_eq!(i.status.total_bytes, smaller.model.bytes);
+        assert!(!i.progress(old.id, 100, 100));
+        assert!(i.apply(smaller, true).download.is_none());
+        let next = i.download_done(old.id, Ok(()));
+        assert!(next.load.is_none());
+        assert_eq!(next.download.unwrap().model.id, smaller.model.id);
+    }
+
+    #[test]
     fn upgraders_are_not_auto_downloaded() {
-        let mut i = Inner::new(true, false);
+        let mut i = Inner::new(want(false));
         let w = Want {
             model_ok: false,
             ..want(false)
@@ -846,7 +919,7 @@ mod tests {
 
     #[test]
     fn generations_gate_loads_and_failures() {
-        let mut i = Inner::new(true, true);
+        let mut i = Inner::new(want(true));
         // Nothing loads before Whisper has settled.
         assert!(i.sync(want(true)).load.is_none());
         i.whisper_settled = true;

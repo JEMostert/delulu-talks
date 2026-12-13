@@ -57,7 +57,7 @@
 
 Download the package for your distribution from the [latest release](https://github.com/JEMostert/delulu-talks/releases/latest): `.pkg.tar.zst` for Arch and CachyOS, `.rpm` for Fedora, or `.deb` for Debian and Ubuntu.
 
-You need a Wayland desktop (GNOME or KDE Plasma) and a Vulkan graphics driver; on GNOME the recording pill also needs XWayland. Setup takes three steps: pick a microphone, allow the shortcut and typing into other apps, and download a speech model: Whisper (574 MB) or Parakeet Ultra (740 MB). The 5.2 GB cleanup model then downloads in the background.
+You need a Wayland desktop (GNOME or KDE Plasma) and a Vulkan graphics driver; on GNOME the recording pill also needs XWayland. Setup takes three steps: pick a microphone, allow the shortcut and typing into other apps, and download a speech model: Whisper (574 MB) or Parakeet Ultra (740 MB). On first setup, the default cleanup model (Gemma 4 E4B, 5.2 GB) then downloads in the background.
 
 ### Apple Silicon Mac
 
@@ -75,7 +75,7 @@ The DMG contains the app, recording pill, model engine and voice CLI. Models and
 
 - **Whisper** (Large v3 Turbo, whisper.cpp on Vulkan or Metal) turns your speech into text. From letting go of the key to typed text usually takes well under a second.
 - **Or Parakeet Ultra** (Moondream's post-trained NVIDIA Parakeet TDT 0.6B v3, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)), the faster engine: three to five times faster than Whisper, it runs on the graphics card or, without one, the processor, and recognizes 25 European languages on its own. It takes no vocabulary, so names rely on cleanup. Pick it during setup or on the **Dictate** page; switching takes effect right away and keeps both downloads. To decide between the two on your own voice, see [docs/speech-engines.md](docs/speech-engines.md). Parakeet v3 from earlier versions is replaced by Parakeet Ultra: the app downloads it once and removes the old files.
-- **Cleanup** runs Gemma 4 E4B in a separate helper process, `delulu-engine llm` (llama.cpp with Vulkan or Metal), with the topic and your vocabularies.
+- **Cleanup** runs Gemma 4 in a separate helper process, `delulu-engine llm` (llama.cpp with Vulkan or Metal), with the topic and your vocabularies. E4B is the default. For lower memory use, open **Models → Cleanup**, download **Gemma 4 E2B** (3.3 GB) and click **Use**. It may miss subtle edits. Both downloads stay on disk, and Delulu FM uses the same selection.
 - **Typing** pastes the result into the focused app through the desktop’s remote-desktop portal; when that is not allowed, the text is copied and you press Ctrl+V.
 - **The recording pill** is its own small program, `delulu-pill` (about 5 MB of memory, no GTK): a layer-shell overlay on KDE Plasma and wlroots desktops, an XWayland window on GNOME. If it cannot draw, the app's built-in GTK pill takes over.
 

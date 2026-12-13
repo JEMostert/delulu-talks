@@ -26,7 +26,12 @@ struct Real {
 }
 
 impl Backend for Real {
-    fn write(&self, prompt: String, max_tokens: u32, seed: u32) -> Result<String, RadioError> {
+    fn write(
+        &self,
+        prompt: String,
+        max_tokens: u32,
+        seed: u32,
+    ) -> Result<(String, &'static str), RadioError> {
         let started = Instant::now();
         let sampling = Sampling {
             seed,
@@ -44,7 +49,7 @@ impl Backend for Real {
             started.elapsed().as_millis(),
             out.truncated
         );
-        Ok(out.text)
+        Ok((out.text, delulu_models::GEMMA_4_E4B.label))
     }
     fn may_start(&self) -> bool {
         true
@@ -225,5 +230,5 @@ fn models() -> PathBuf {
 }
 
 fn dirs_model() -> PathBuf {
-    models().join(delulu_cleanup::MODEL_FILE)
+    models().join(delulu_models::GEMMA_4_E4B.path)
 }

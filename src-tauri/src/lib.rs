@@ -107,6 +107,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
         .manage(Previews::default())
+        .manage(cleanup::AlternativeDownload::default())
         .manage(client::Client::new(socket, toggle))
         .setup(move |app| {
             tray::create(app)?;
@@ -128,6 +129,9 @@ fn run_client(socket: Option<std::path::PathBuf>) {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            cleanup::list_cleanup_models,
+            cleanup::download_cleanup_model,
+            cleanup::cancel_cleanup_model,
             updater::check_update,
             updater::install_update,
             get_voice_status,
@@ -208,7 +212,6 @@ fn run_app() {
     let store = Arc::new(Store::open_default().expect("open store"));
     Store::start_daily_pruning(&store);
     let initial_state = store.state();
-    let initial_settings = store.settings();
     let save_store = store.clone();
     let inserter = Inserter::new(
         initial_state.remote_desktop_token,
@@ -226,12 +229,7 @@ fn run_app() {
     let no_portals = std::env::var("DELULU_NO_PORTALS").as_deref() == Ok("1");
     let data_dir = store.data_dir().to_string_lossy().into_owned();
     let app_slot: cleanup::AppSlot = Default::default();
-    let cleanup = cleanup::supervisor(
-        &store,
-        initial_settings.cleanup,
-        delulu_stt::file_ready(&store.models_dir(), &cleanup::CLEANUP_MODEL),
-        app_slot.clone(),
-    );
+    let cleanup = cleanup::supervisor(&store, app_slot.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if args.iter().any(|a| a == "--toggle") {
@@ -247,6 +245,7 @@ fn run_app() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
         .manage(Previews::default())
+        .manage(cleanup::AlternativeDownload::default())
         .manage(Shell {
             store,
             status: Mutex::new(Status {
@@ -362,6 +361,9 @@ fn run_app() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            cleanup::list_cleanup_models,
+            cleanup::download_cleanup_model,
+            cleanup::cancel_cleanup_model,
             updater::check_update,
             updater::install_update,
             get_voice_status,

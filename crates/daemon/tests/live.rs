@@ -683,3 +683,55 @@ async fn settings_and_vocabulary_changed_in_the_window_apply_to_the_next_dictati
     until(&s.daemon, "Parakeet with no enabled shelves", idle_after(3)).await;
     assert_eq!(s.fake.prompts.lock().unwrap()[2], None);
 }
+
+#[tokio::test]
+async fn cleanup_selection_is_independent_of_enablement_and_download_consent() {
+    let s = start(Fake::new(), |_| {});
+    let mut client = Client::open(&s.socket).await;
+    let mut settings = s.daemon.snapshot().settings.unwrap();
+    let large = delulu_models::GEMMA_4_E4B.id;
+    let small = delulu_models::GEMMA_4_E2B.id;
+    assert_eq!(settings.models.cleanup.as_deref(), Some(large));
+    client.call("cleanup.start", json!({})).await;
+    assert!(s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+
+    settings.models.cleanup = Some(small.into());
+    let saved = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert_eq!(saved["result"]["models"]["cleanup"], small, "{saved}");
+    assert_eq!(saved["result"]["cleanup"], false);
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+
+    settings.models.cleanup = None;
+    let old = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert_eq!(old["result"]["models"]["cleanup"], small);
+    settings.models.cleanup = Some("small".into());
+    let invalid = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert!(invalid.get("error").is_some());
+    assert_eq!(
+        s.daemon
+            .snapshot()
+            .settings
+            .unwrap()
+            .models
+            .cleanup
+            .as_deref(),
+        Some(small)
+    );
+    client.call("cleanup.start", json!({})).await;
+    client.call("cleanup.cancel", json!({})).await;
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+    // Re-entering setup after a speech model goes missing isn't fresh consent.
+    settings.cleanup = true;
+    settings.models.cleanup = Some(small.into());
+    client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    client.call("setup.finish", json!({})).await;
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+}

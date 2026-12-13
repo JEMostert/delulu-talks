@@ -1,4 +1,4 @@
-//! Prompts for Gemma 4 E4B (the cleanup model) and strict parsing of its replies.
+//! Prompts for Gemma 4 (the cleanup model) and strict parsing of its replies.
 //! Replies use labelled lines, which a small model follows more reliably than JSON;
 //! anything that does not parse is rejected and retried.
 //!

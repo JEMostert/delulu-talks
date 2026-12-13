@@ -42,6 +42,7 @@ fn every_page_the_app_links_to_opens() {
         "https://github.com/snakers4/silero-vad",
         "https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/LICENSE",
         "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf",
+        "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf",
         "https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE",
         "https://huggingface.co/m-a-p/YuE2-3B",
         "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF",

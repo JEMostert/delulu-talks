@@ -515,8 +515,20 @@ impl Live {
             Request::SettingsSet(params) => {
                 let old = self.store.settings();
                 let mut new = old.clone();
+                if params
+                    .settings
+                    .models
+                    .cleanup
+                    .as_deref()
+                    .is_some_and(|id| delulu_models::cleanup_model(id).is_none())
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidParams,
+                        "Unknown cleanup model",
+                    ));
+                }
                 wire::apply_settings(&params.settings, &mut new);
-                if old.model != new.model && !idle() {
+                if (old.model != new.model || old.cleanup_model != new.cleanup_model) && !idle() {
                     return Err(busy());
                 }
                 self.store
@@ -530,6 +542,7 @@ impl Live {
             }
             Request::SetupFinish(_) => {
                 let mut state = self.store.state();
+                let first_setup = !state.first_run_done;
                 state.first_run_done = true;
                 self.store
                     .save_state(&state)
@@ -537,7 +550,7 @@ impl Live {
                 // The first-run model step disclosed the cleanup download.
                 let old = self.store.settings();
                 let mut new = old.clone();
-                new.cleanup_model_ok = true;
+                new.cleanup_model_ok |= first_setup && new.cleanup;
                 self.store
                     .save_settings(&new)
                     .map_err(|e| failed(e.to_string()))?;
@@ -597,6 +610,14 @@ impl Live {
             }
             Request::CleanupCancel(_) => {
                 self.platform.cancel_cleanup();
+                let mut settings = self.store.settings();
+                if settings.cleanup_model_ok {
+                    settings.cleanup_model_ok = false;
+                    self.store
+                        .save_settings(&settings)
+                        .map_err(|e| failed(e.to_string()))?;
+                    self.publish_settings(&settings);
+                }
                 to_value(Acknowledged {})
             }
             Request::MicTest(params) => {

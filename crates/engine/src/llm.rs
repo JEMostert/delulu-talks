@@ -1,4 +1,4 @@
-//! `delulu-engine llm`: runs Gemma 4 E4B through llama.cpp for transcript cleanup and
+//! `delulu-engine llm`: runs Gemma 4 through llama.cpp for transcript cleanup and
 //! the radio writer.
 //!
 //! Serve mode: `delulu-engine llm --model <gguf>` reads one JSON `Request` per stdin

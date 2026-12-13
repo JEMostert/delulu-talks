@@ -350,7 +350,7 @@ pub fn state(now: u64) -> AppState {
             },
             cleanup: WorkerStatus {
                 state: WorkerState::Ready,
-                model: Some("gemma-4-e4b-it-qat-q4_0".into()),
+                model: Some(delulu_models::GEMMA_4_E4B.id.into()),
                 device: Some("Vulkan: NVIDIA GeForce RTX 4090".into()),
                 error: None,
                 progress: None,
@@ -384,7 +384,7 @@ pub fn state(now: u64) -> AppState {
             history_days: None,
             models: RoleModels {
                 stt: "large-v3-turbo-q5_0".into(),
-                cleanup: Some("gemma-4-e4b-it-qat-q4_0".into()),
+                cleanup: Some(delulu_models::GEMMA_4_E4B.id.into()),
                 tts: Some("supertonic-3".into()),
                 music: Some("ace-step-1.5-turbo".into()),
                 chat: None,
@@ -433,7 +433,8 @@ pub fn state(now: u64) -> AppState {
         models: Some(ModelsState {
             models: vec![
                 model("large-v3-turbo-q5_0", ModelRole::Stt, "Whisper large-v3 turbo", 574_041_195, 1_600, "MIT", ModelState::Ready, true),
-                model("gemma-4-e4b-it-qat-q4_0", ModelRole::Llm, "Gemma 4 E4B (QAT)", 3_160_000_000, 2_800, "Gemma", ModelState::Ready, true),
+                cleanup_model(&delulu_models::GEMMA_4_E4B, ModelState::Ready, true),
+                cleanup_model(&delulu_models::GEMMA_4_E2B, ModelState::Missing, false),
                 model("supertonic-3", ModelRole::Tts, "Supertonic 3", 265_000_000, 400, "OpenRAIL-M", ModelState::Missing, true),
                 ModelInfo {
                     non_commercial: true,
@@ -557,6 +558,19 @@ pub fn state(now: u64) -> AppState {
             cleanup_model_ok: true,
         }),
     }
+}
+
+fn cleanup_model(m: &delulu_models::Model, state: ModelState, active: bool) -> ModelInfo {
+    model(
+        m.id,
+        ModelRole::Llm,
+        m.label,
+        m.bytes,
+        0,
+        m.license,
+        state,
+        active,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

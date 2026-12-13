@@ -1,4 +1,4 @@
-//! Transcript cleanup with Gemma 4 E4B, run in a separate helper process. The same
+//! Transcript cleanup with Gemma 4, run in a separate helper process. The same
 //! helper also writes Delulu FM's song briefs and presenter scripts.
 //!
 //! This crate never links llama.cpp. It renders the prompt, post-processes the reply and
@@ -17,11 +17,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-pub const MODEL_ID: &str = "gemma-4-e4b";
-pub const MODEL_FILE: &str = "gemma-4-E4B_q4_0-it.gguf";
-pub const MODEL_URL: &str = "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf";
-pub const MODEL_SHA256: &str = "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee";
-pub const MODEL_BYTES: u64 = 5_154_941_280;
 /// The app's GPU worker binary; cleanup runs it with the `llm` role.
 pub const ENGINE_NAME: &str = "delulu-engine";
 /// Longer transcripts are pasted raw.

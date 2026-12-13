@@ -7,7 +7,7 @@ use delulu_core::gesture::KeyEvent;
 use delulu_desktop::hotkey::{Hotkey, HotkeyStatus, DEFAULT_TRIGGER};
 use delulu_desktop::insert::{InsertStatus, Inserter};
 use delulu_desktop::APP_ID;
-use delulu_dictation::cleanup::{Cleaned, Supervisor, Want, CLEANUP_MODEL};
+use delulu_dictation::cleanup::{Cleaned, Supervisor, Want};
 use delulu_dictation::stop::{self, InsertResult, Recorded};
 use delulu_dictation::stt::{engine_thread, ready_model, EngineHost, EngineJob};
 use delulu_overlay::{Pill, PillState};
@@ -110,7 +110,7 @@ impl DesktopPlatform {
                         "No speech model is downloaded; download one in the Delulu Talks window"
                             .into(),
                     ));
-                    cleanup.whisper_settled(want(&self.store));
+                    cleanup.whisper_settled(Want::from_store(&self.store));
                 }
             }
         }
@@ -118,17 +118,6 @@ impl DesktopPlatform {
 
     fn cleanup(&self) -> Option<&Arc<Supervisor>> {
         self.cleanup.get()
-    }
-}
-
-/// What the cleanup supervisor should do, from the settings and files now.
-fn want(store: &Store) -> Want {
-    let settings = store.settings();
-    Want {
-        enabled: settings.cleanup,
-        first_run_done: store.state().first_run_done,
-        model_ok: settings.cleanup_model_ok,
-        file_ready: delulu_stt::file_ready(&store.models_dir(), &CLEANUP_MODEL),
     }
 }
 
@@ -169,7 +158,7 @@ impl EngineHost for Host {
             *self.speech_model.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.report_stt(id, result);
-        self.cleanup.whisper_settled(want(&self.store));
+        self.cleanup.whisper_settled(Want::from_store(&self.store));
     }
     fn recovered(&self, id: String, result: Result<String, String>) {
         // The model stays the one loaded: the engine thread tries it again by itself.
@@ -200,14 +189,11 @@ impl Host {
 
 impl Platform for DesktopPlatform {
     fn start_engines(&self, report: Reporter) {
-        let settings = self.store.settings();
-        let models_dir = self.store.models_dir();
         let cleanup_report = report.clone();
         let vocabulary = Arc::clone(&self.store);
         let cleanup = Supervisor::new(
-            settings.cleanup,
-            delulu_stt::file_ready(&models_dir, &CLEANUP_MODEL),
-            models_dir.clone(),
+            Want::from_store(&self.store),
+            self.store.models_dir(),
             Box::new(move |status| cleanup_report.cleanup(wire::cleanup_worker(&status))),
             Box::new(move || vocabulary.vocabulary().active_terms()),
         );
@@ -358,9 +344,12 @@ impl Platform for DesktopPlatform {
         if old.model != new.model {
             self.load_speech();
         }
-        if old.cleanup != new.cleanup || old.cleanup_model_ok != new.cleanup_model_ok {
+        if old.cleanup != new.cleanup
+            || old.cleanup_model != new.cleanup_model
+            || old.cleanup_model_ok != new.cleanup_model_ok
+        {
             if let Some(cleanup) = self.cleanup() {
-                cleanup.sync(want(&self.store));
+                cleanup.sync(Want::from_store(&self.store));
             }
         }
         if !new.overlay {
@@ -371,13 +360,13 @@ impl Platform for DesktopPlatform {
     fn refresh_models(&self) {
         self.load_speech();
         if let Some(cleanup) = self.cleanup() {
-            cleanup.sync(want(&self.store));
+            cleanup.sync(Want::from_store(&self.store));
         }
     }
 
     fn start_cleanup(&self) {
         if let Some(cleanup) = self.cleanup() {
-            cleanup.start(want(&self.store));
+            cleanup.start(Want::from_store(&self.store));
         }
     }
 

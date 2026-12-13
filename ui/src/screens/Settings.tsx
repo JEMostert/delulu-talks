@@ -258,7 +258,7 @@ async function loadLicences(): Promise<LicenceGroup[]> {
       title: "Cleanup",
       rows: [
         {
-          model: "Gemma 4 E4B",
+          model: "Gemma 4 E4B and E2B",
           credit: "Gemma 4 by Google",
           name: "Apache-2.0",
           url: "https://ai.google.dev/gemma/docs/gemma_4_license",

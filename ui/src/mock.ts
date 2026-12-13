@@ -5,6 +5,7 @@ import type {
   HistoryEntry,
   ModelDownload,
   CleanupStatus,
+  CleanupModel,
   Shelf,
   Radio,
   RadioFeedback,
@@ -38,6 +39,7 @@ let settings: Settings = {
   firstRunDone: !new URLSearchParams(location.search).has("firstRun"),
   cleanup: true,
   smartContext: true,
+  cleanupModel: "gemma-4-e4b",
   cleanupModelOk: true,
   radio: new URLSearchParams(location.search).has("radio"),
   historyRetentionDays: 0,
@@ -48,10 +50,37 @@ let settings: Settings = {
 // ?radio&onair (Delulu FM already playing).
 const params = new URLSearchParams(location.search);
 const cleanupParam = params.get("cleanup") as CleanupStatus["state"] | null;
+if (params.get("cleanupModel") === "e2b") settings.cleanupModel = "gemma-4-e2b";
+const cleanupModels: CleanupModel[] = [
+  {
+    id: "gemma-4-e4b",
+    label: "Gemma 4 E4B",
+    default: true,
+    license: "Gemma",
+    bytes: 5_154_941_280,
+    downloaded: true,
+    url: "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf",
+  },
+  {
+    id: "gemma-4-e2b",
+    label: "Gemma 4 E2B",
+    default: false,
+    license: "Gemma",
+    bytes: 3_349_516_256,
+    downloaded: false,
+    url: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf",
+  },
+];
+const selectedCleanup = () =>
+  cleanupModels.find((m) => m.id === settings.cleanupModel)!;
+selectedCleanup().downloaded =
+  cleanupParam !== "missing" && cleanupParam !== "downloading";
+let cancelAlternative = false;
 let cleanupStatus: CleanupStatus = {
+  model: settings.cleanupModel,
   state: cleanupParam ?? "ready",
   doneBytes: 2500000000,
-  totalBytes: 5154941280,
+  totalBytes: selectedCleanup().bytes,
   error: cleanupParam === "error" ? "Could not load cleanup." : null,
   backend: null,
 };
@@ -583,7 +612,7 @@ let radio: Radio = {
         musicParam === "cpu" ? "CPU" : "Vulkan0 (NVIDIA GeForce RTX 5060 Ti)",
       gpu: musicParam !== "cpu",
     },
-    writer: true,
+    writer: selectedCleanup().downloaded,
     voice: params.get("voice") === "ready",
   },
   music: {
@@ -1218,10 +1247,35 @@ export async function invoke<T>(
       result = radio;
       break;
     }
+    case "list_cleanup_models":
+      result = cleanupModels.map((m) => ({ ...m }));
+      break;
+    case "download_cleanup_model": {
+      const m = cleanupModels.find((entry) => entry.id === args?.id);
+      if (!m || m.id === settings.cleanupModel)
+        throw "Choose another cleanup model";
+      const channel = args!.progress as { onmessage: (n: number) => void };
+      cancelAlternative = false;
+      for (let n = 1; n <= 10; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (cancelAlternative) throw "cancelled";
+        channel.onmessage(Math.round((n * m.bytes) / 10));
+      }
+      m.downloaded = true;
+      break;
+    }
+    case "cancel_cleanup_model":
+      cancelAlternative = true;
+      break;
     case "get_cleanup_status":
       result = cleanupStatus;
       break;
     case "start_cleanup":
+      if (selectedCleanup().downloaded) {
+        cleanupStatus = { ...cleanupStatus, state: "ready", error: null };
+        emit("cleanup-status", cleanupStatus);
+        break;
+      }
       settings = { ...settings, cleanupModelOk: true };
       cleanupStatus = {
         ...cleanupStatus,
@@ -1241,6 +1295,9 @@ export async function invoke<T>(
         };
         if (cleanupStatus.doneBytes >= cleanupStatus.totalBytes) {
           clearInterval(cleanupDownload);
+          selectedCleanup().downloaded = true;
+          if (radio.readiness)
+            radioUpdate({ readiness: { ...radio.readiness, writer: true } });
           cleanupStatus = { ...cleanupStatus, state: "ready" };
         }
         emit("cleanup-status", cleanupStatus);
@@ -1248,7 +1305,12 @@ export async function invoke<T>(
       break;
     case "cancel_cleanup_download":
       clearInterval(cleanupDownload);
-      cleanupStatus = { ...cleanupStatus, state: "missing" };
+      settings = { ...settings, cleanupModelOk: false };
+      cleanupStatus = {
+        ...cleanupStatus,
+        state: "missing",
+        error: "Download cancelled",
+      };
       emit("cleanup-status", cleanupStatus);
       break;
     case "get_status":
@@ -1259,20 +1321,40 @@ export async function invoke<T>(
       break;
     case "set_settings":
       {
-        const previous = settings.cleanup;
-        const retention = settings.historyRetentionDays;
-        settings = args!.settings as Settings;
+        const previous = settings;
+        const next = args!.settings as Settings;
+        const changed = next.cleanupModel !== previous.cleanupModel;
+        settings = {
+          ...next,
+          cleanupModelOk: !changed && previous.cleanupModelOk,
+        };
         if (
           settings.historyRetentionDays &&
-          settings.historyRetentionDays !== retention
+          settings.historyRetentionDays !== previous.historyRetentionDays
         ) {
           const cutoff = Date.now() - settings.historyRetentionDays * 86400000;
           history = history.filter((entry) => entry.createdAt >= cutoff);
         }
-        if (previous !== settings.cleanup) {
+        if (changed || previous.cleanup !== settings.cleanup) {
+          clearInterval(cleanupDownload);
+          if (radio.readiness)
+            radioUpdate({
+              readiness: {
+                ...radio.readiness,
+                writer: selectedCleanup().downloaded,
+              },
+            });
           cleanupStatus = {
-            ...cleanupStatus,
-            state: settings.cleanup ? "missing" : "off",
+            model: settings.cleanupModel,
+            totalBytes: selectedCleanup().bytes,
+            doneBytes: 0,
+            error: null,
+            backend: null,
+            state: !settings.cleanup
+              ? "off"
+              : selectedCleanup().downloaded
+                ? "ready"
+                : "missing",
           };
           emit("cleanup-status", cleanupStatus);
         }
@@ -1409,7 +1491,13 @@ export async function invoke<T>(
       result = { kind: "copied", reason: null };
       break;
     case "finish_first_run":
-      settings = { ...settings, firstRunDone: true, cleanupModelOk: true };
+      settings = {
+        ...settings,
+        firstRunDone: true,
+        cleanupModelOk:
+          settings.cleanupModelOk ||
+          (!settings.firstRunDone && settings.cleanup),
+      };
       status = { ...status, phase: "idle" };
       emit("status", status);
       break;
