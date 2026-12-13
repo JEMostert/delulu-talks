@@ -119,7 +119,7 @@ fn engine(voice: &str, lang: &str) -> Result<Command, String> {
     let path =
         delulu_cleanup::helper_path().ok_or("Voice engine missing. Reinstall Delulu Talks.")?;
     Ok(engine_command(
-        path,
+        Command::new(path),
         models.join(model.path),
         super::settings_path()?,
         voice,
@@ -128,13 +128,12 @@ fn engine(voice: &str, lang: &str) -> Result<Command, String> {
 }
 
 fn engine_command(
-    path: PathBuf,
+    mut command: Command,
     model_dir: PathBuf,
     settings: PathBuf,
     voice: &str,
     lang: &str,
 ) -> Command {
-    let mut command = Command::new(path);
     command
         .args([
             "tts",
@@ -261,11 +260,12 @@ mod tests {
         assert!(validate("Hello", "M2", "auto").is_err());
     }
 
-    fn fake(dir: &tempfile::TempDir, body: &str) -> Command {
-        let path = dir.path().join("fake engine");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        Command::new(path)
+    // Avoid executing a just-written fixture while another test is forking.
+    // The sample itself only reaches the child via stdin.
+    fn fake(body: &'static str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", body, "fake engine"]);
+        command
     }
 
     fn finish(slot: &mut Slot, id: u64) -> Result<Vec<u8>, String> {
@@ -283,7 +283,6 @@ mod tests {
     fn arbitrary_text_goes_to_stdin_and_the_private_file_is_removed() {
         let tmp = tempfile::tempdir().unwrap();
         let cmd = fake(
-            &tmp,
             r#"
             [ "$1 $2 $3 $4 $5 $6" = "tts --once --voice F3 --lang nl" ] || exit 1
             shift 6
@@ -298,13 +297,7 @@ mod tests {
         );
         let settings = tmp.path().join("settings.json");
         fs::write(&settings, r#"{"steps":6}"#).unwrap();
-        let cmd = engine_command(
-            cmd.get_program().into(),
-            "voice model".into(),
-            settings,
-            "F3",
-            "nl",
-        );
+        let cmd = engine_command(cmd, "voice model".into(), settings, "F3", "nl");
         let mut slot = Slot::default();
         let text = "--out $(echo hi) 'hello'\n$HOME";
         slot.start(10, cmd, text).unwrap();
@@ -317,7 +310,6 @@ mod tests {
 
     #[test]
     fn errors_and_invalid_audio_do_not_leave_a_job_or_files() {
-        let tmp = tempfile::tempdir().unwrap();
         let mut slot = Slot::default();
         for (id, body, expected) in [
             (
@@ -332,7 +324,7 @@ mod tests {
                 "too long",
             ),
         ] {
-            slot.start(id, fake(&tmp, body), "hello").unwrap();
+            slot.start(id, fake(body), "hello").unwrap();
             let dir = slot.active.as_ref().unwrap().dir.clone();
             assert!(finish(&mut slot, id).unwrap_err().contains(expected));
             assert!(slot.active.is_none());
@@ -342,9 +334,7 @@ mod tests {
 
     #[test]
     fn late_requests_stop_timeout_and_exit_never_leave_the_engine_running() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cmd = fake(&tmp, "exec sleep 30");
-        let engine = || Command::new(cmd.get_program());
+        let engine = || fake("exec sleep 30");
         let previews = Previews::default();
         let mut slot = previews.0.lock().unwrap();
         slot.stop(30);
