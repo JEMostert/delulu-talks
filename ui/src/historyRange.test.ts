@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { countLabel, inRange } from "./historyRange";
+import { mergeHistory, historySince } from "./historyRange";
 import type { HistoryEntry } from "./ipc";
 
-const entry = (createdAt: number): HistoryEntry => ({
-  id: String(createdAt),
-  createdAt,
+const entry = (id: string): HistoryEntry => ({
+  id,
+  createdAt: 0,
   text: "",
   language: "en",
   model: "m",
@@ -13,19 +13,38 @@ const entry = (createdAt: number): HistoryEntry => ({
   totalMs: 0,
 });
 
-test("history ranges follow calendar days, not the last 24 hours", () => {
-  const now = new Date(2026, 10, 17, 0, 30).getTime();
-  const lastNight = entry(new Date(2026, 10, 16, 23, 50).getTime());
-  const weekStart = entry(new Date(2026, 10, 11, 0, 0).getTime());
-  const weekBefore = entry(new Date(2026, 10, 10, 23, 59).getTime());
-  const all = [entry(now - 60000), lastNight, weekStart, weekBefore];
-  expect(inRange(all, "today", now)).toEqual([all[0]]);
-  expect(inRange(all, "week", now)).toEqual([all[0], lastNight, weekStart]);
-  expect(inRange(all, "all", now)).toBe(all);
+test("ranges start at local midnight including six previous calendar days", () => {
+  const now = new Date(2026, 2, 30, 0, 30).getTime();
+  expect(historySince("today", now)).toBe(new Date(2026, 2, 30).getTime());
+  expect(historySince("week", now)).toBe(new Date(2026, 2, 24).getTime());
+  expect(historySince("all", now)).toBeNull();
 });
 
-test("the count says when older transcripts were not loaded", () => {
-  expect(countLabel(1000, 1000, 1000)).toBe("1000+");
-  expect(countLabel(12, 1000, 1000)).toBe("12");
-  expect(countLabel(566, 566, 1000)).toBe("566");
+test("append in order and restart when the result set moved", () => {
+  const first = { entries: [entry("a")], total: 2 };
+  const last = { entries: [entry("b")], total: 2 };
+  expect(mergeHistory(first, last, null)).toEqual({
+    entries: [entry("a"), entry("b")],
+    total: 2,
+  });
+  expect(mergeHistory(first, first, null)).toBeNull();
+  expect(mergeHistory(first, { ...last, total: 3 }, null)).toBeNull();
+  expect(mergeHistory(first, { ...last, entries: [] }, null)).toBeNull();
+});
+
+test("an older daemon that ignores since stops at the range boundary", () => {
+  const first = { entries: [{ ...entry("a"), createdAt: 2 }], total: 40 };
+  const next = {
+    entries: [{ ...entry("b"), createdAt: 1 }, entry("c")],
+    total: 40,
+  };
+  expect(mergeHistory(first, next, 1)).toEqual({
+    entries: [first.entries[0], next.entries[0]],
+    total: 2,
+  });
+  expect(mergeHistory(first, next, 2)).toEqual({
+    entries: first.entries,
+    total: 1,
+  });
+  expect(mergeHistory(undefined, next, 2)).toEqual({ entries: [], total: 0 });
 });

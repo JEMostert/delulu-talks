@@ -144,6 +144,12 @@ pub struct HistoryEntry {
     pub topic: Option<String>,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct HistoryPage {
+    pub total: u32,
+    pub entries: Vec<HistoryEntry>,
+}
+
 pub struct NewEntry {
     pub text: String,
     pub language: String,
@@ -490,6 +496,25 @@ impl Store {
         db::search(db, query, limit).unwrap_or_else(|e| {
             log::warn!("history: {e}");
             Vec::new()
+        })
+    }
+
+    /// Matching count and a bounded page in newest-first order. The inclusive
+    /// start is a Unix timestamp in milliseconds supplied by the local UI.
+    pub fn history_page(
+        &self,
+        query: Option<&str>,
+        since: Option<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> HistoryPage {
+        let data = self.lock();
+        let Ok(db) = data.db() else {
+            return HistoryPage::default();
+        };
+        db::history_page(db, query, since, offset, limit.min(1000) as usize).unwrap_or_else(|_| {
+            log::warn!("history: could not read page");
+            HistoryPage::default()
         })
     }
 
@@ -1464,6 +1489,59 @@ mod tests {
             .into_iter()
             .map(|e| e.text)
             .collect()
+    }
+
+    #[test]
+    fn history_pages_filter_before_counting_and_paging() {
+        let t = TempDir::new();
+        let store = open(&t);
+        let conn = db::open(&t.data().join(db::DB_FILE)).unwrap();
+        for (created_at, text) in [
+            (99, "café É old"),
+            (100, "café É first"),
+            (100, "café é second"),
+            (101, "cafe e plain"),
+            (102, "É alone"),
+        ] {
+            let mut e = open_entry(text);
+            e.created_at = created_at;
+            e.raw = Some("private words".into());
+            db::insert_entry(&conn, &e).unwrap();
+        }
+        let page = |offset| store.history_page(Some("cafe É"), Some(100), offset, 1);
+        assert_eq!(page(0).total, 2);
+        assert_eq!(page(0).entries[0].text, "café é second");
+        assert_eq!(page(1).entries[0].text, "café É first");
+        assert!(page(2).entries.is_empty());
+        assert_eq!(page(u32::MAX).total, 2);
+        assert_eq!(store.history_page(Some("É"), None, 1, 2).entries.len(), 2);
+        assert_eq!(store.history_page(Some("é"), None, 0, 0).total, 4);
+        assert_eq!(store.history_page(Some("private"), None, 0, 10).total, 0);
+        assert_eq!(store.history_page(Some("  "), None, 0, 1).total, 5);
+    }
+
+    #[test]
+    fn history_page_caps_requests_and_only_decodes_the_selected_rows() {
+        let t = TempDir::new();
+        let store = open(&t);
+        let mut conn = db::open(&t.data().join(db::DB_FILE)).unwrap();
+        let tx = conn.transaction().unwrap();
+        for i in 0..1001 {
+            let mut e = open_entry("hello");
+            e.created_at = i;
+            db::insert_entry(&tx, &e).unwrap();
+        }
+        // A non-text value would fail to decode if the oldest transcript
+        // were fetched just to count it.
+        tx.execute("UPDATE history SET raw = x'ff' WHERE created_at = 0", [])
+            .unwrap();
+        tx.commit().unwrap();
+        for query in [None, Some("he"), Some("hello he")] {
+            let page = store.history_page(query, None, 0, u32::MAX);
+            assert_eq!(page.total, 1001);
+            assert_eq!(page.entries.len(), 1000);
+            assert_eq!(page.entries.last().unwrap().created_at, 1);
+        }
     }
 
     #[test]

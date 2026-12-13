@@ -265,6 +265,26 @@ pub(crate) fn get_history(
     s.store.history(query.as_deref(), limit)
 }
 #[tauri::command]
+pub(crate) async fn get_history_page(
+    s: State<'_, Shell>,
+    query: Option<String>,
+    since: Option<i64>,
+    offset: u32,
+    limit: u32,
+) -> Result<delulu_store::HistoryPage, String> {
+    let store = s.store.clone();
+    let limit = if limit == 0 {
+        delulu_daemon::server::HISTORY_PAGE
+    } else {
+        limit
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        store.history_page(query.as_deref(), since, offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
 pub(crate) fn delete_history(s: State<'_, Shell>, id: String) -> Result<(), String> {
     s.store.delete_history(&id).map_err(|e| e.to_string())
 }

@@ -332,6 +332,40 @@ async fn a_dictation_is_typed_saved_and_listed() {
 }
 
 #[tokio::test]
+async fn history_list_pages_and_counts_matches_in_range() {
+    let s = start(Fake::new(), |data| {
+        let rows = (1..=55)
+            .map(|i| {
+                json!({
+                    "id": i.to_string(), "createdAt": i, "text": "Één café",
+                    "language": "nl", "model": "m", "audioMs": 1, "sttMs": 1, "totalMs": 1
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(data.join("history.jsonl"), rows).unwrap();
+    });
+    let mut c = Client::open(&s.socket).await;
+    let first = c.call("history.list", json!({})).await;
+    assert_eq!(first["result"]["total"], 55);
+    assert_eq!(first["result"]["entries"].as_array().unwrap().len(), 50);
+    let next = c
+        .call(
+            "history.list",
+            json!({
+                "query": "cafe é", "since": 4, "offset": 50, "limit": 1
+            }),
+        )
+        .await;
+    let page = &next["result"];
+    assert_eq!(page["total"], 52);
+    assert_eq!(page["offset"], 50);
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(page["entries"][0]["id"], "5");
+}
+
+#[tokio::test]
 async fn a_failed_history_save_still_types_and_says_it_was_not_saved() {
     // A database path that cannot be opened: the session runs without History.
     let s = start(Fake::new(), |data| {

@@ -197,6 +197,13 @@ export const prepareInsert = () => invoke<InsertStatus>("prepare_insert");
 export const changeHotkey = () => invoke<void>("change_hotkey");
 export const getHistory = (query: string | null, limit: number) =>
   invoke<HistoryEntry[]>("get_history", { query, limit });
+export type HistoryPage = { entries: HistoryEntry[]; total: number };
+export const getHistoryPage = (
+  query: string | null,
+  since: number | null,
+  offset: number,
+  limit: number,
+) => invoke<HistoryPage>("get_history_page", { query, since, offset, limit });
 export const deleteHistory = (id: string) =>
   invoke<void>("delete_history", { id });
 export const clearHistory = () => invoke<void>("clear_history");

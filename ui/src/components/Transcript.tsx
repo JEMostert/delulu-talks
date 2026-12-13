@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type * as ipc from "../ipc";
 import {
   formatDate,
@@ -7,15 +7,18 @@ import {
   highlight,
   languageName,
 } from "../helpers";
+import { historyDiff } from "../historyDiff";
 import { IconButton } from "./Controls";
+import { Icon } from "./Icon";
 
 type Props = {
   entry: ipc.HistoryEntry;
   languages: ipc.Language[];
+  model?: ipc.ModelStatus;
   onCopy: (text: string) => void;
   /** `raw`: insert what was said, as shown when Cleaned up is off. */
   onInsert: (entry: ipc.HistoryEntry, raw: boolean) => void;
-  onDelete: () => void;
+  onDelete: (id: string) => void;
   /** Highlighted in the text. */
   query?: string;
 };
@@ -24,9 +27,10 @@ type Props = {
  * One dictation on one line. Click or Enter opens the full text and the
  * cleaned-up/raw toggle; copy, insert again and delete show on hover or focus.
  */
-export function Transcript({
+export const Transcript = memo(function Transcript({
   entry,
   languages,
+  model,
   onCopy,
   onInsert,
   onDelete,
@@ -34,6 +38,7 @@ export function Transcript({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [cleaned, setCleaned] = useState(true);
+  const raw = entry.raw !== entry.text ? entry.raw : undefined;
   const shown = cleaned ? entry.text : (entry.raw ?? entry.text);
   const actions = (
     <div className="entry-actions">
@@ -47,7 +52,7 @@ export function Transcript({
         icon="trash"
         label="Delete"
         tone="danger"
-        onClick={onDelete}
+        onClick={() => onDelete(entry.id)}
       />
     </div>
   );
@@ -86,36 +91,101 @@ export function Transcript({
               {entry.topic}
             </span>
           )}
-          <span
-            className="tabular"
-            data-tip="From letting go of the hotkey to text inserted"
-          >
-            {formatMs(entry.totalMs)}
-          </span>
+          {!open && (
+            <span
+              className="tabular"
+              data-tip="From letting go of the hotkey to text inserted"
+            >
+              {formatMs(entry.totalMs)}
+            </span>
+          )}
         </span>
       </button>
       {open ? (
-        <div className="entry-more">
-          {entry.raw && (
-            <button
-              type="button"
-              className="entry-toggle"
-              aria-pressed={cleaned}
-              data-tip={
-                cleaned
-                  ? "Showing the cleaned-up text. Click for what you said."
-                  : "Showing what you said. Click for the cleaned-up text."
-              }
-              onClick={() => setCleaned(!cleaned)}
-            >
-              Cleaned up
-            </button>
-          )}
-          {actions}
+        <div className="entry-details">
+          <div className="entry-more">
+            {raw != null && (
+              <button
+                type="button"
+                className="entry-toggle"
+                aria-label="Cleaned up"
+                aria-pressed={cleaned}
+                data-tip={
+                  cleaned
+                    ? "Showing the cleaned-up text. Click for what you said."
+                    : "Showing what you said. Click for the cleaned-up text."
+                }
+                onClick={() => setCleaned(!cleaned)}
+              >
+                <Icon name="cleanup" size={14} />
+                {cleaned ? "Cleaned up" : "Original"}
+              </button>
+            )}
+            {actions}
+          </div>
+          {raw != null && <Changes raw={raw} cleaned={entry.text} />}
+          <div className="entry-stats">
+            <span className="entry-model" data-tip={entry.model}>
+              <Icon name="chip" size={15} />
+              <span className="visually-hidden">Speech model </span>
+              {model
+                ? `${model.engine === "whisper" ? "Whisper " : ""}${model.label.replace(/ \(.*\)$/, "")}`
+                : entry.model}
+            </span>
+            <dl className="entry-timings tabular">
+              <div>
+                <dt>Audio</dt>
+                <dd>{formatMs(entry.audioMs)}</dd>
+              </div>
+              <div>
+                <dt>Transcription</dt>
+                <dd>{formatMs(entry.sttMs)}</dd>
+              </div>
+              {entry.cleanupMs != null && (
+                <div>
+                  <dt>Cleanup</dt>
+                  <dd>{formatMs(entry.cleanupMs)}</dd>
+                </div>
+              )}
+              <div data-tip="From releasing the hotkey to delivering the text">
+                <dt>Total</dt>
+                <dd>{formatMs(entry.totalMs)}</dd>
+              </div>
+            </dl>
+          </div>
         </div>
       ) : (
         actions
       )}
     </li>
+  );
+});
+
+/** Only mounted for expanded rows. Keep the comparison separate from the
+ * selected text so copying and reinserting always use a complete transcript. */
+function Changes({ raw, cleaned }: { raw: string; cleaned: string }) {
+  const parts = useMemo(() => historyDiff(raw, cleaned), [raw, cleaned]);
+  return (
+    <details
+      className="entry-changes"
+      open={Math.max(raw.length, cleaned.length) <= 320}
+    >
+      <summary>
+        <Icon name="chevron" size={13} />
+        Changes
+      </summary>
+      <p dir="auto">
+        {parts.map(({ kind, text }, i) => {
+          if (kind === "same") return text;
+          const Tag = kind === "removed" ? "del" : "ins";
+          return (
+            <Tag key={i}>
+              <span className="visually-hidden">{kind} </span>
+              {text}
+            </Tag>
+          );
+        })}
+      </p>
+    </details>
   );
 }

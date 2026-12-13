@@ -891,14 +891,28 @@ pub(crate) async fn cmd_get_history(
     query: Option<String>,
     limit: usize,
 ) -> Result<Vec<proto::HistoryEntry>, String> {
-    let page = client(&app)
+    let limit = limit.min(u32::MAX as usize) as u32;
+    Ok(cmd_get_history_page(app, query, None, 0, limit)
+        .await?
+        .entries)
+}
+
+#[tauri::command(rename = "get_history_page")]
+pub(crate) async fn cmd_get_history_page(
+    app: tauri::AppHandle,
+    query: Option<String>,
+    since: Option<i64>,
+    offset: u32,
+    limit: u32,
+) -> Result<proto::HistoryPage, String> {
+    client(&app)
         .call(HistoryListParams {
             query,
-            offset: 0,
-            limit: limit.min(u32::MAX as usize) as u32,
+            since,
+            offset,
+            limit,
         })
-        .await?;
-    Ok(page.entries)
+        .await
 }
 
 #[tauri::command(rename = "delete_history")]

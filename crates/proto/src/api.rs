@@ -275,6 +275,10 @@ pub struct HistoryListParams {
     pub offset: u32,
     /// At most this many entries; 0 means the daemon's default page size.
     pub limit: u32,
+    // Inclusive start in Unix milliseconds. Omit for all dates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub since: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -251,7 +251,8 @@ const sampleEntry = (i: number, createdAt: number): HistoryEntry => {
     model: settings.model,
     audioMs,
     sttMs: 180 + (i % 4) * 70,
-    totalMs: 260 + (i % 5) * 90,
+    cleanupMs: i === 0 ? 314 : undefined,
+    totalMs: i === 0 ? 542 : 260 + (i % 4) * 70,
   };
 };
 let history: HistoryEntry[] = params.has("empty")
@@ -1259,7 +1260,15 @@ export async function invoke<T>(
     case "set_settings":
       {
         const previous = settings.cleanup;
+        const retention = settings.historyRetentionDays;
         settings = args!.settings as Settings;
+        if (
+          settings.historyRetentionDays &&
+          settings.historyRetentionDays !== retention
+        ) {
+          const cutoff = Date.now() - settings.historyRetentionDays * 86400000;
+          history = history.filter((entry) => entry.createdAt >= cutoff);
+        }
         if (previous !== settings.cleanup) {
           cleanupStatus = {
             ...cleanupStatus,
@@ -1362,14 +1371,31 @@ export async function invoke<T>(
       clearInterval(download);
       break;
     case "get_history":
-      result = history
-        .filter((e) =>
-          e.text
-            .toLowerCase()
-            .includes(String(args?.query ?? "").toLowerCase()),
-        )
-        .slice(0, Number(args?.limit ?? 100));
+    case "get_history_page": {
+      const since = Number(args?.since ?? 0);
+      const offset = Number(args?.offset ?? 0);
+      const limit = Number(args?.limit ?? 100);
+      const words = String(args?.query ?? "")
+        .split(/\s+/)
+        .filter(Boolean);
+      const fold = (s: string) =>
+        s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      const matches = history.filter(
+        (entry) =>
+          entry.createdAt >= since &&
+          words.every((word) =>
+            [...word].length < 3
+              ? entry.text.toLowerCase().includes(word.toLowerCase())
+              : fold(entry.text).includes(fold(word)),
+          ),
+      );
+      const entries = matches.slice(offset, offset + limit);
+      result =
+        command === "get_history"
+          ? entries
+          : { entries, total: matches.length };
       break;
+    }
     case "delete_history":
       history = history.filter((e) => e.id !== args?.id);
       break;

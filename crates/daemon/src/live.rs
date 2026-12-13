@@ -433,20 +433,16 @@ impl Live {
         let query = params.query.as_deref().filter(|q| !q.trim().is_empty());
         let limit = match params.limit {
             0 => HISTORY_PAGE,
-            n => n.min(1000),
-        } as usize;
-        let offset = params.offset as usize;
-        let all = self.store.history(query, usize::MAX);
+            n => n,
+        };
+        let page = self
+            .store
+            .history_page(query, params.since, params.offset, limit);
         HistoryPage {
             query: query.map(str::to_owned),
             offset: params.offset,
-            total: all.len() as u32,
-            entries: all
-                .into_iter()
-                .skip(offset)
-                .take(limit)
-                .map(wire::history_entry)
-                .collect(),
+            total: page.total,
+            entries: page.entries.into_iter().map(wire::history_entry).collect(),
         }
     }
 
