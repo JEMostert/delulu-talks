@@ -152,9 +152,9 @@ impl StopPorts for AppStop {
     fn settings(&self) -> Settings {
         self.shell().store.settings()
     }
-    fn whisper_prompt(&self) -> Option<delulu_stt::Prompt> {
+    fn speech_prompt(&self, settings: &Settings) -> Option<delulu_stt::Prompt> {
         let s = self.shell();
-        s.context.whisper_prompt(&s.store.vocabulary())
+        s.context.speech_prompt(settings, || s.store.vocabulary())
     }
     async fn transcribe(
         &self,

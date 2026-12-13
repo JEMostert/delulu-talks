@@ -56,6 +56,7 @@ export type Settings = {
   cleanup: boolean;
   /** Carry what recent dictations were about to the next one. */
   smartContext: boolean;
+  cleanupModel: string;
   cleanupModelOk: boolean;
   /** Show the optional Delulu FM radio. */
   radio: boolean;
@@ -97,7 +98,17 @@ export type VoiceStatus = {
   /** Shown before the download, as the model's licence requires. */
   terms: { name: string; url: string; credit: string; text: string };
 };
+export type CleanupModel = {
+  id: string;
+  label: string;
+  bytes: number;
+  license: string;
+  url: string;
+  downloaded: boolean;
+  default: boolean;
+};
 export type CleanupStatus = {
+  model: string;
   state: "off" | "missing" | "downloading" | "loading" | "ready" | "error";
   doneBytes: number;
   totalBytes: number;
@@ -164,6 +175,23 @@ export const getVoiceStatus = () => invoke<VoiceStatus>("get_voice_status");
 export const installVoiceModel = () => invoke<void>("install_voice_model");
 export const setVoice = (role: "agent" | "radio", voice: string) =>
   invoke<void>("set_voice", { role, voice });
+export type VoiceSample = { voice: string; lang: "en" | "nl"; text: string };
+export const previewVoice = (id: number, sample: VoiceSample) =>
+  invoke<ArrayBuffer>("preview_voice", { id, ...sample });
+export const stopVoicePreview = (id: number) =>
+  invoke<void>("stop_voice_preview", { id });
+export const onVoiceHidden = (stop: () => void) => listen("voice-hidden", stop);
+export const listCleanupModels = () =>
+  invoke<CleanupModel[]>("list_cleanup_models");
+export async function downloadCleanupModel(
+  id: string,
+  onProgress: (done: number) => void,
+) {
+  const progress = mock ? { onmessage: onProgress } : new Channel<number>();
+  progress.onmessage = onProgress;
+  await invoke("download_cleanup_model", { id, progress });
+}
+export const cancelCleanupModel = () => invoke<void>("cancel_cleanup_model");
 export const getCleanupStatus = () =>
   invoke<CleanupStatus>("get_cleanup_status");
 export const startCleanup = () => invoke<void>("start_cleanup");
@@ -191,6 +219,13 @@ export const prepareInsert = () => invoke<InsertStatus>("prepare_insert");
 export const changeHotkey = () => invoke<void>("change_hotkey");
 export const getHistory = (query: string | null, limit: number) =>
   invoke<HistoryEntry[]>("get_history", { query, limit });
+export type HistoryPage = { entries: HistoryEntry[]; total: number };
+export const getHistoryPage = (
+  query: string | null,
+  since: number | null,
+  offset: number,
+  limit: number,
+) => invoke<HistoryPage>("get_history_page", { query, since, offset, limit });
 export const deleteHistory = (id: string) =>
   invoke<void>("delete_history", { id });
 export const clearHistory = () => invoke<void>("clear_history");

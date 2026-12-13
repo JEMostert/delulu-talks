@@ -151,6 +151,13 @@ fn error_of(reply: &FromWorker) -> Option<(Option<u64>, WorkerErrorKind)> {
 #[test]
 fn a_clip_arrives_whole_with_its_language_and_prompt() {
     let prompt = SttPrompt {
+        vocabulary: vec![
+            "VS Code".into(),
+            "bad\0entry".into(),
+            "<token>".into(),
+            "Node.js".into(),
+            "vs code".into(),
+        ],
         terms: Some("T3 Code, Tauri.".into()),
         sentence: Some("Fix the merge conflict.".into()),
     };
@@ -186,6 +193,7 @@ fn a_clip_arrives_whole_with_its_language_and_prompt() {
                 samples: vec![0.1, -0.2, 0.3],
                 language: Language::Auto(vec!["nl".into(), "en".into()]),
                 prompt: Some(Prompt {
+                    vocabulary: vec!["VS Code".into(), "Node.js".into()],
                     terms: Some("T3 Code, Tauri.".into()),
                     sentence: Some("Fix the merge conflict.".into()),
                 }),

@@ -522,7 +522,15 @@ fn model_readiness(dir: &Path) -> AceReadiness {
     }
 }
 
-/// A music model was downloaded or deleted: correct the checklist now rather
+fn writer_installed(s: &Shell) -> bool {
+    delulu_cleanup::helper_path().is_some()
+        && s.store
+            .settings()
+            .cleanup_model()
+            .installed(&s.store.models_dir())
+}
+
+/// A model was downloaded, selected or deleted: correct the checklist now rather
 /// than at the next check.
 pub(crate) fn models_changed(app: &tauri::AppHandle) {
     let radio = app.state::<Radio>();
@@ -530,7 +538,9 @@ pub(crate) fn models_changed(app: &tauri::AppHandle) {
         // Read under the lock, like `check`, so neither stores an older view.
         let mut readiness = radio.readiness.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = readiness.as_mut() {
-            r.music.ace = model_readiness(&app.state::<Shell>().store.models_dir());
+            let s = app.state::<Shell>();
+            r.music.ace = model_readiness(&s.store.models_dir());
+            r.writer = writer_installed(&s);
         }
     }
     emit(app);
@@ -554,8 +564,7 @@ fn check(app: &tauri::AppHandle) -> Readiness {
             gpu: found.as_ref().is_some_and(|f| f.1),
             device: found.map(|f| f.0),
         },
-        writer: delulu_cleanup::helper_path().is_some()
-            && delulu_stt::file_ready(&s.store.models_dir(), &cleanup::CLEANUP_MODEL),
+        writer: writer_installed(&s),
         voice,
     };
     *cached = Some(readiness.clone());
@@ -848,7 +857,12 @@ impl AppBackend {
 }
 
 impl Backend for AppBackend {
-    fn write(&self, prompt: String, max_tokens: u32, seed: u32) -> Result<String, RadioError> {
+    fn write(
+        &self,
+        prompt: String,
+        max_tokens: u32,
+        seed: u32,
+    ) -> Result<(String, &'static str), RadioError> {
         let sampling = delulu_cleanup::Sampling {
             seed,
             temperature: 0.9,

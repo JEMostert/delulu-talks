@@ -313,3 +313,39 @@
   background: var(--sunken);
   font-size: var(--t-small);
 }
+
+.shelf-tools,
+.shelf-import > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shelf-tools {
+  padding: 10px 14px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.shelf-tools .search {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 240px;
+}
+.shelf-tools .line-note,
+.shelf-import .line-note {
+  margin-right: auto;
+}
+.shelf-import {
+  background: var(--glass);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.shelf-import textarea.text-field {
+  font-family: inherit;
+  display: block;
+  width: 100%;
+  height: 94px;
+  padding: 9px;
+  margin-bottom: 10px;
+  resize: none;
+  line-height: 1.4;
+}

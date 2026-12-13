@@ -395,7 +395,7 @@ query: string | null, offset: number,
 /**
  * At most this many entries; 0 means the daemon's default page size.
  */
-limit: number, };
+limit: number, since?: number, };
 
 /**
  * The reply of a method that only reports success.

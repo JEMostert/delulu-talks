@@ -1,9 +1,9 @@
 diff -ruN a/CMakeLists.txt b/CMakeLists.txt
---- a/CMakeLists.txt	2026-11-11 11:20:32.000000000 +0100
-+++ b/CMakeLists.txt	2026-11-16 18:27:56.548864708 +0100
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
 @@ -448,7 +448,16 @@
  endif()
- 
+
  # ggml's CMake declares its own warning flags; let it.
 -add_subdirectory(ggml)
 +# Delulu: TRANSCRIBE_USE_SYSTEM_GGML builds against an installed ggml (the one
@@ -16,16 +16,610 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 +else()
 +    add_subdirectory(ggml)
 +endif()
- 
+
  # -----------------------------------------------------------------------------
  # Subdirs
+diff -ruN a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -24,6 +24,7 @@
+     transcribe-model.cpp
+     transcribe-tokenizer.cpp
+     transcribe-prompting.cpp
++    transcribe-phrase-boost.cpp
+     transcribe-unicode.cpp
+     transcribe-unicode-data.cpp
+     transcribe-debug.cpp
+diff -ruN a/src/arch/parakeet/decoder.cpp b/src/arch/parakeet/decoder.cpp
+--- a/src/arch/parakeet/decoder.cpp
++++ b/src/arch/parakeet/decoder.cpp
+@@ -19,6 +19,8 @@
+ #include "transcribe-log.h"
+ #include "weights.h"
+
++#include <limits>
++
+ // ggml-backend.h, not ggml-cpu.h: under GGML_BACKEND_DL the CPU backend
+ // is a loadable module, so backend-specific entry points must be reached
+ // through the registry (ggml_backend_init_by_type / get_proc_address),
+@@ -966,6 +968,31 @@
+     return best_i;
+ }
+
++// Token argmax, biased toward the vocabulary when there is one.
++//
++// The model alone decides between blank and a token: only when its own
++// argmax emits something does the vocabulary re-rank the non-blank tokens.
++// Biasing can then change which word is written but never whether one is,
++// so it cannot invent speech on silence or noise. The model's own logits are
++// left untouched for the confidence that follows.
++static int biased_argmax(const float *                   token_logits,
++                         int                             n_token_cls,
++                         int                             blank_id,
++                         const transcribe::PhraseBoost * boost,
++                         int                             boost_state,
++                         std::vector<float> &            scratch) {
++    const int unbiased = argmax_range(token_logits, n_token_cls);
++    if (boost == nullptr || boost->empty() || unbiased == blank_id) {
++        return unbiased;
++    }
++    scratch.assign(token_logits, token_logits + n_token_cls);
++    boost->apply(boost_state, scratch.data(), n_token_cls, blank_id);
++    if (blank_id >= 0 && blank_id < n_token_cls) {
++        scratch[static_cast<size_t>(blank_id)] = -std::numeric_limits<float>::infinity();
++    }
++    return argmax_range(scratch.data(), n_token_cls);
++}
++
+ // Entropy-based confidence over a token-logit slice. Mirrors the
+ // reference ParakeetTDT.decode_greedy path:
+ //
+@@ -1015,12 +1042,13 @@
+ // Greedy decode driver
+ // ---------------------------------------------------------------------------
+
+-transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
+-                                    const float *              enc_out,
+-                                    int                        T_enc,
+-                                    int                        d_enc,
+-                                    int                        n_threads,
+-                                    std::vector<TdtToken> &    out_tokens) {
++transcribe_status decode_tdt_greedy(const HostDecoderWeights &      w,
++                                    const float *                   enc_out,
++                                    int                             T_enc,
++                                    int                             d_enc,
++                                    int                             n_threads,
++                                    std::vector<TdtToken> &         out_tokens,
++                                    const transcribe::PhraseBoost * boost) {
+     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+@@ -1097,6 +1125,10 @@
+     // the unconditional path.
+     bool predictor_dirty = true;
+
++    // Vocabulary biasing state; untouched when no terms were given.
++    int                boost_state = transcribe::PhraseBoost::root;
++    std::vector<float> boosted;
++
+     // See ParakeetHParams::tdt_global_symbol_budget.
+     const bool global_budget   = w.tdt_global_symbol_budget;
+     int64_t    steps_remaining = static_cast<int64_t>(w.tdt_max_symbols) * T_enc;
+@@ -1131,7 +1163,7 @@
+         const float * token_logits    = logits.data();
+         const float * duration_logits = logits.data() + n_token_cls;
+
+-        const int pred_token = argmax_range(token_logits, n_token_cls);
++        const int pred_token = biased_argmax(token_logits, n_token_cls, blank_id, boost, boost_state, boosted);
+         const int decision   = argmax_range(duration_logits, n_dur);
+         const int duration   = w.tdt_durations[static_cast<size_t>(decision)];
+
+@@ -1172,6 +1204,9 @@
+             last_token = pred_token;
+             std::swap(state, next_state);  // commit
+             predictor_dirty = true;
++            if (boost != nullptr) {
++                boost_state = boost->next(boost_state, pred_token);
++            }
+         }
+
+         if (global_budget) {
+@@ -1249,12 +1284,13 @@
+ // duration). Matches the reference dump points (`dec.embed.0`,
+ // `dec.lstm.{layer}.{h,c}.0`, `dec.joint.0`) emitted on iter 1.
+
+-transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+-                                     const float *              enc_out,
+-                                     int                        T_enc,
+-                                     int                        d_enc,
+-                                     int                        n_threads,
+-                                     std::vector<TdtToken> &    out_tokens) {
++transcribe_status decode_rnnt_greedy(const HostDecoderWeights &      w,
++                                     const float *                   enc_out,
++                                     int                             T_enc,
++                                     int                             d_enc,
++                                     int                             n_threads,
++                                     std::vector<TdtToken> &         out_tokens,
++                                     const transcribe::PhraseBoost * boost) {
+     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+@@ -1316,6 +1352,9 @@
+     // RNN-T iters/token ratio.
+     bool predictor_dirty = true;
+
++    int                boost_state = transcribe::PhraseBoost::root;
++    std::vector<float> boosted;
++
+     while (step < T_enc && iter < max_iters) {
+         ++iter;
+
+@@ -1342,7 +1381,7 @@
+
+         // RNNT joint output is just `n_token_cls` floats (no duration extras).
+         const float * token_logits = logits.data();
+-        const int     pred_token   = argmax_range(token_logits, n_token_cls);
++        const int     pred_token   = biased_argmax(token_logits, n_token_cls, blank_id, boost, boost_state, boosted);
+
+         if (iter == 1 && transcribe::debug::enabled()) {
+             const long long s_h = H;
+@@ -1377,6 +1416,9 @@
+             last_token = pred_token;
+             std::swap(state, next_state);
+             predictor_dirty = true;
++            if (boost != nullptr) {
++                boost_state = boost->next(boost_state, pred_token);
++            }
+
+             new_symbols += 1;
+             if (w.tdt_max_symbols > 0 && new_symbols >= w.tdt_max_symbols) {
+diff -ruN a/src/arch/parakeet/decoder.h b/src/arch/parakeet/decoder.h
+--- a/src/arch/parakeet/decoder.h
++++ b/src/arch/parakeet/decoder.h
+@@ -29,6 +29,7 @@
+
+ #include "ggml-backend.h"
+ #include "ggml.h"
++#include "transcribe-phrase-boost.h"
+ #include "transcribe.h"
+
+ #include <cstdint>
+@@ -218,24 +219,30 @@
+ //
+ // Returns TRANSCRIBE_OK on success; cannot fail except via invalid args
+ // (validated by the family driver before this is called).
+-transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
+-                                    const float *              enc_out,
+-                                    int                        T_enc,
+-                                    int                        d_enc,
+-                                    int                        n_threads,
+-                                    std::vector<TdtToken> &    out_tokens);
++//
++// `boost`, when non-null and non-empty, biases the token argmax toward the
++// caller's vocabulary terms (transcribe_run_params::vocabulary); see
++// transcribe-phrase-boost.h. Token confidences stay the model's own.
++transcribe_status decode_tdt_greedy(const HostDecoderWeights &      w,
++                                    const float *                   enc_out,
++                                    int                             T_enc,
++                                    int                             d_enc,
++                                    int                             n_threads,
++                                    std::vector<TdtToken> &         out_tokens,
++                                    const transcribe::PhraseBoost * boost = nullptr);
+
+ // Run RNNT greedy decode end-to-end. Same predictor + joint code as TDT,
+ // but the joint emits `vocab+1` logits (no duration extras) and the step
+ // rule is "blank → advance one frame, non-blank → emit + stay, capped by
+ // tdt_max_symbols". Per-emit duration_frames is fixed at 1. Same I/O
+ // contract and TdtToken result type as decode_tdt_greedy.
+-transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+-                                     const float *              enc_out,
+-                                     int                        T_enc,
+-                                     int                        d_enc,
+-                                     int                        n_threads,
+-                                     std::vector<TdtToken> &    out_tokens);
++transcribe_status decode_rnnt_greedy(const HostDecoderWeights &      w,
++                                     const float *                   enc_out,
++                                     int                             T_enc,
++                                     int                             d_enc,
++                                     int                             n_threads,
++                                     std::vector<TdtToken> &         out_tokens,
++                                     const transcribe::PhraseBoost * boost = nullptr);
+
+ // Streaming variant of RNN-T greedy decode. Consumes T_enc_new encoder
+ // frames (the chunk just produced) and APPENDS emitted tokens to
+diff -ruN a/src/arch/parakeet/model.cpp b/src/arch/parakeet/model.cpp
+--- a/src/arch/parakeet/model.cpp
++++ b/src/arch/parakeet/model.cpp
+@@ -28,6 +28,7 @@
+ #include "transcribe-log.h"
+ #include "transcribe-mel.h"
+ #include "transcribe-meta.h"
++#include "transcribe-prompting.h"
+ #include "transcribe/parakeet.h"
+ #include "weights.h"
+
+@@ -40,6 +41,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <ios>
+@@ -587,6 +589,10 @@
+         return st;
+     }
+
++    // Vocabulary terms bias the greedy transducer decoders (TDT and RNN-T);
++    // CTC heads do not take them yet.
++    transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_VOCABULARY, m->host_decoder.head_kind != HostHeadKind::CTC);
++
+     // Multitalker bundle post-load: fuse the diarizer conformer's BN (needs
+     // uploaded data), build its ceil-framed mel frontend, and publish the
+     // DIARIZATION capability — for a bundle it is a property of the file.
+@@ -789,6 +795,81 @@
+            static_cast<double>(hp.fe_sample_rate);
+ }
+
++// Logit bonus per matched vocabulary token after a term's first, in
++// natural-log units. The lowest value that kept the term-recall gains while
++// leaving transcripts of unrelated speech unchanged; see docs/prompting.md.
++constexpr float kVocabularyBoost = 3.0f;
++
++// `term` with the case of its first letter flipped ("Postgres" ->
++// "postgres"), or "" when it does not start with an ASCII letter. Sentence
++// position decides that letter's case in the transcript, not the term list.
++static std::string flip_first_letter(const std::string & term) {
++    std::string out = transcribe::prompting::strip(term);
++    if (out.empty()) {
++        return "";
++    }
++    const char c = out[0];
++    if (c >= 'a' && c <= 'z') {
++        out[0] = static_cast<char>(c - 'a' + 'A');
++    } else if (c >= 'A' && c <= 'Z') {
++        out[0] = static_cast<char>(c - 'A' + 'a');
++    } else {
++        return "";
++    }
++    return out;
++}
++
++// The phrase-boost automaton for this run's vocabulary, or nullptr when the
++// run has none. Terms are tokenized as the model writes them (with the word
++// boundary marker), so a term matches only from the start of a word. Each
++// term also matches with its first letter's case flipped.
++static const transcribe::PhraseBoost * vocabulary_boost(ParakeetSession *             pc,
++                                                        const ParakeetModel *         pm,
++                                                        const transcribe_run_params * params) {
++    std::vector<std::string> terms = transcribe::prompting::terms(params);
++    if (terms.empty() || pm->host_decoder.head_kind == HostHeadKind::CTC) {
++        return nullptr;
++    }
++    if (terms != pc->boost_terms || pc->boost.empty()) {
++        std::vector<std::vector<int32_t>> phrases;
++        for (const std::string & term : terms) {
++            std::vector<int32_t> ids;
++            if (pm->tok.encode_sentencepiece_bpe(term, ids, 0, -1, /*remove_extra_whitespaces=*/true) !=
++                TRANSCRIBE_OK) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
++                        "parakeet: this tokenizer cannot encode vocabulary terms; ignoring them");
++                return nullptr;
++            }
++            bool unknown = false;
++            for (const int32_t id : ids) {
++                unknown = unknown || pm->tok.is_unknown(id);
++            }
++            if (unknown) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
++                        "parakeet: vocabulary term has characters the model cannot write; skipped");
++                continue;
++            }
++            phrases.push_back(std::move(ids));
++
++            const std::string flipped = flip_first_letter(term);
++            if (!flipped.empty() &&
++                pm->tok.encode_sentencepiece_bpe(flipped, ids, 0, -1,
++                                                 /*remove_extra_whitespaces=*/true) == TRANSCRIBE_OK) {
++                bool flipped_unknown = false;
++                for (const int32_t id : ids) {
++                    flipped_unknown = flipped_unknown || pm->tok.is_unknown(id);
++                }
++                if (!flipped_unknown) {
++                    phrases.push_back(std::move(ids));
++                }
++            }
++        }
++        pc->boost.build(phrases, kVocabularyBoost);
++        pc->boost_terms = std::move(terms);
++    }
++    return pc->boost.empty() ? nullptr : &pc->boost;
++}
++
+ // Host-side TDT/RNNT/CTC decode + public result-hierarchy build for one
+ // utterance's encoder output. `enc` is the row-major [T_enc, d_enc]
+ // activation for ONE utterance; utt_index >= 0 tags the per-utterance
+@@ -827,10 +908,12 @@
+         transcribe_status st = TRANSCRIBE_OK;
+         switch (pm->host_decoder.head_kind) {
+             case HostHeadKind::TDT:
+-                st = decode_tdt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens);
++                st = decode_tdt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens,
++                                       vocabulary_boost(pc, pm, params));
+                 break;
+             case HostHeadKind::RNNT:
+-                st = decode_rnnt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens);
++                st = decode_rnnt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens,
++                                        vocabulary_boost(pc, pm, params));
+                 break;
+             case HostHeadKind::CTC:
+                 st = decode_ctc_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens);
+@@ -3406,6 +3489,15 @@
+
+     pc->stream_audio_input_samples = 0;
+
++    // Vocabulary biasing is wired into the offline decoders only; say so
++    // rather than drop the terms silently.
++    if (run_params->n_vocabulary > 0) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
++                "parakeet: vocabulary terms are not applied on the streaming API yet; ignoring %d term(s) "
++                "(use transcribe_run)",
++                run_params->n_vocabulary);
++    }
++
+     // -------- Buffered streaming path (parakeet-unified-en-0.6b) --------
+     //
+     // chunked_limited_with_rc with a 3-tuple training menu. Re-runs the
+diff -ruN a/src/arch/parakeet/parakeet.h b/src/arch/parakeet/parakeet.h
+--- a/src/arch/parakeet/parakeet.h
++++ b/src/arch/parakeet/parakeet.h
+@@ -313,11 +313,14 @@
+     ggml_tensor * encoder_out = nullptr;
+
+     // Per-context scratch reused across runs.
+-    std::vector<float>    mel_buf;
+-    std::vector<float>    pos_buf;
+-    std::vector<float>    pos_div_term;
+-    std::vector<float>    enc_host;
+-    std::vector<TdtToken> raw_tokens;
++    std::vector<float>       mel_buf;
++    std::vector<float>       pos_buf;
++    std::vector<float>       pos_div_term;
++    std::vector<float>       enc_host;
++    std::vector<TdtToken>    raw_tokens;
++    // Vocabulary biasing, rebuilt only when the run's terms change.
++    std::vector<std::string> boost_terms;
++    transcribe::PhraseBoost  boost;
+
+     // Multitalker bundle scratch: streaming-diarizer AOSC/FIFO state for
+     // the embedded sortformer forward (diarize=ON runs only).
+diff -ruN a/src/transcribe-phrase-boost.cpp b/src/transcribe-phrase-boost.cpp
+--- a/src/transcribe-phrase-boost.cpp
++++ b/src/transcribe-phrase-boost.cpp
+@@ -0,0 +1,139 @@
++// transcribe-phrase-boost.cpp - see transcribe-phrase-boost.h.
++
++#include "transcribe-phrase-boost.h"
++
++#include <algorithm>
++#include <deque>
++
++namespace transcribe {
++
++namespace {
++
++bool by_token(const PhraseBoost::Edge & e, int32_t token) {
++    return e.token < token;
++}
++
++}  // namespace
++
++int PhraseBoost::child(int state, int32_t token) const {
++    const auto & c  = nodes_[static_cast<size_t>(state)].children;
++    const auto   it = std::lower_bound(c.begin(), c.end(), token,
++                                       [](const std::pair<int32_t, int> & p, int32_t t) { return p.first < t; });
++    return (it != c.end() && it->first == token) ? it->second : -1;
++}
++
++void PhraseBoost::build(const std::vector<std::vector<int32_t>> & phrases, float score) {
++    nodes_.assign(1, Node{});
++    edges_.clear();
++    score_ = score;
++    std::vector<bool> end(1, false);
++
++    // The trie: one node per distinct token prefix.
++    for (const std::vector<int32_t> & phrase : phrases) {
++        if (phrase.empty()) {
++            continue;
++        }
++        int state = root;
++        for (const int32_t token : phrase) {
++            int next = child(state, token);
++            if (next < 0) {
++                next = static_cast<int>(nodes_.size());
++                Node node;
++                node.earned = nodes_[static_cast<size_t>(state)].earned + (state == root ? 0.0f : score);
++                nodes_.push_back(node);
++                end.push_back(false);
++                auto & c = nodes_[static_cast<size_t>(state)].children;
++                c.insert(std::lower_bound(c.begin(), c.end(), std::make_pair(token, -1)), std::make_pair(token, next));
++            }
++            state = next;
++        }
++        end[static_cast<size_t>(state)] = true;
++    }
++
++    // Failure links and kept bonuses, breadth first so a node's parent and
++    // its failure target are always finished before it.
++    std::deque<int> queue;
++    for (const auto & [token, c] : nodes_[root].children) {
++        nodes_[static_cast<size_t>(c)].fail = root;
++        nodes_[static_cast<size_t>(c)].locked =
++            end[static_cast<size_t>(c)] ? nodes_[static_cast<size_t>(c)].earned : 0.0f;
++        queue.push_back(c);
++    }
++    while (!queue.empty()) {
++        const int u = queue.front();
++        queue.pop_front();
++        for (const auto & [token, v] : nodes_[static_cast<size_t>(u)].children) {
++            int f = nodes_[static_cast<size_t>(u)].fail;
++            while (f != root && child(f, token) < 0) {
++                f = nodes_[static_cast<size_t>(f)].fail;
++            }
++            const int target                      = child(f, token);
++            nodes_[static_cast<size_t>(v)].fail   = (target >= 0 && target != v) ? target : root;
++            nodes_[static_cast<size_t>(v)].locked = end[static_cast<size_t>(v)] ?
++                                                        nodes_[static_cast<size_t>(v)].earned :
++                                                        nodes_[static_cast<size_t>(u)].locked;
++            queue.push_back(v);
++        }
++    }
++
++    // Every transition out of every state, resolved through the failure
++    // chain once here instead of on each decode step. The deepest match wins.
++    edges_.assign(nodes_.size(), {});
++    for (size_t s = 0; s < nodes_.size(); ++s) {
++        const Node &        from = nodes_[s];
++        std::vector<Edge> & out  = edges_[s];
++        for (int f = static_cast<int>(s);; f = nodes_[static_cast<size_t>(f)].fail) {
++            for (const auto & [token, target] : nodes_[static_cast<size_t>(f)].children) {
++                const auto at = std::lower_bound(out.begin(), out.end(), token, by_token);
++                if (at != out.end() && at->token == token) {
++                    continue;
++                }
++                // Extending the match keeps everything earned so far. Falling
++                // back gives back the unfinished part and keeps completed
++                // terms; the suffix that still matches is earned again.
++                const bool  extends = f == static_cast<int>(s);
++                const float delta =
++                    nodes_[static_cast<size_t>(target)].earned - from.earned + (extends ? 0.0f : from.locked);
++                out.insert(at, Edge{ token, target, delta });
++            }
++            if (f == root) {
++                break;
++            }
++        }
++    }
++}
++
++int PhraseBoost::next(int state, int32_t token) const {
++    const auto & out = edges_[static_cast<size_t>(state)];
++    const auto   at  = std::lower_bound(out.begin(), out.end(), token, by_token);
++    return (at != out.end() && at->token == token) ? at->target : root;
++}
++
++float PhraseBoost::delta(int state, int32_t token) const {
++    const auto & out = edges_[static_cast<size_t>(state)];
++    const auto   at  = std::lower_bound(out.begin(), out.end(), token, by_token);
++    if (at != out.end() && at->token == token) {
++        return at->delta;
++    }
++    const Node & from = nodes_[static_cast<size_t>(state)];
++    return from.locked - from.earned;
++}
++
++void PhraseBoost::apply(int state, float * logits, int n, int32_t blank) const {
++    const Node & from = nodes_[static_cast<size_t>(state)];
++    const float  base = from.locked - from.earned;
++    if (base != 0.0f) {
++        for (int t = 0; t < n; ++t) {
++            if (t != blank) {
++                logits[t] += base;
++            }
++        }
++    }
++    for (const Edge & e : edges_[static_cast<size_t>(state)]) {
++        if (e.token >= 0 && e.token < n && e.token != blank) {
++            logits[e.token] += e.delta - base;
++        }
++    }
++}
++
++}  // namespace transcribe
+diff -ruN a/src/transcribe-phrase-boost.h b/src/transcribe-phrase-boost.h
+--- a/src/transcribe-phrase-boost.h
++++ b/src/transcribe-phrase-boost.h
+@@ -0,0 +1,73 @@
++// transcribe-phrase-boost.h - token-level phrase boosting for greedy decoders.
++//
++// The caller's vocabulary terms, tokenized, become an Aho-Corasick automaton
++// over token ids. A greedy decoder keeps one automaton state and, before each
++// argmax, adds to every candidate token the score that emitting it would
++// earn:
++//
++//   - a token that extends the current partial match earns `score`;
++//   - a token that breaks it gives back what the unfinished match earned and
++//     may start a new match through the failure links;
++//   - a completed term keeps its bonus, so later tokens never take it back.
++//     A term completed only as the tail of a longer, still unfinished match
++//     ("York City" inside "New York City") is not kept when that match
++//     breaks.
++//
++// The blank token never moves the automaton and is never adjusted. With no
++// terms the decoder skips every call, so unbiased decoding stays bit-exact.
++// This is shallow fusion with a boosting tree (as in icefall's ContextGraph
++// and NeMo's phrase boosting), reduced to what one greedy hypothesis needs.
++
++#pragma once
++
++#include <cstdint>
++#include <utility>
++#include <vector>
++
++namespace transcribe {
++
++class PhraseBoost {
++  public:
++    // Builds the automaton. Empty phrases are ignored; duplicates merge.
++    // `score` is in logit units (natural log), applied per matched token after
++    // a term's first one: the first piece is often a short, common word start,
++    // and a bonus there rewrites ordinary words. A term is completed once the
++    // model has begun it, and nothing is started for it.
++    void build(const std::vector<std::vector<int32_t>> & phrases, float score);
++
++    bool empty() const { return nodes_.size() <= 1; }
++
++    static constexpr int root = 0;
++
++    // The state after emitting `token` from `state`.
++    int next(int state, int32_t token) const;
++
++    // Adds to logits[0, n) the score each non-blank token would earn from
++    // `state`. Tokens outside [0, n) in the automaton are ignored.
++    void apply(int state, float * logits, int n, int32_t blank) const;
++
++    // The score emitting `token` from `state` earns (what apply adds to it).
++    float delta(int state, int32_t token) const;
++
++    struct Edge {
++        int32_t token;
++        int     target;
++        float   delta;
++    };
++
++  private:
++    struct Node {
++        std::vector<std::pair<int32_t, int>> children;       // sorted by token
++        int                                  fail   = 0;
++        float                                earned = 0.0f;  // bonus a partial match to here has collected
++        float                                locked = 0.0f;  // part of `earned` that completed terms keep
++    };
++
++    int child(int state, int32_t token) const;
++
++    std::vector<Node>              nodes_;
++    std::vector<std::vector<Edge>> edges_;  // per state, sorted by token
++    float                          score_ = 0.0f;
++};
++
++}  // namespace transcribe
 diff -ruN a/src/transcribe.cpp b/src/transcribe.cpp
---- a/src/transcribe.cpp	2026-11-11 11:20:32.000000000 +0100
-+++ b/src/transcribe.cpp	2026-11-16 18:27:56.549350940 +0100
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
 @@ -718,6 +718,11 @@
      return (host_mask & env_backend_mask()) | TRANSCRIBE_BACKEND_MASK_CPU;
  }
- 
+
 +#ifdef TRANSCRIBE_SHARED_GGML
 +// Delulu: built against the host's ggml (llama.cpp's), which does not carry the
 +// registry-filter patch (patches/ggml/0002). Every compiled-in backend registers,
@@ -39,6 +633,114 @@ diff -ruN a/src/transcribe.cpp b/src/transcribe.cpp
      return true;
  }();
 +#endif
- 
+
  static transcribe_status set_host_backend_mask(uint32_t mask) {
      uint64_t state = s_backend_mask_state.load();
+diff -ruN a/tests/phrase_boost_unit.cpp b/tests/phrase_boost_unit.cpp
+--- a/tests/phrase_boost_unit.cpp
++++ b/tests/phrase_boost_unit.cpp
+@@ -0,0 +1,104 @@
++// Phrase boosting automaton (pure host, no model). The scores are the whole
++// contract: a wrong one either invents terms or never finds them, and the
++// decoder has no other check.
++
++#include "transcribe-phrase-boost.h"
++
++#include <cmath>
++#include <cstdio>
++#include <vector>
++
++namespace {
++
++using Phrases = std::vector<std::vector<int32_t>>;
++
++int g_failures = 0;
++
++void expect(const char * what, float got, float expected) {
++    if (std::fabs(got - expected) > 1e-6f) {
++        std::fprintf(stderr, "FAIL %s: got %.3f, expected %.3f\n", what, got, expected);
++        ++g_failures;
++    }
++}
++
++// Emits `tokens` from the root and returns the summed score.
++float walk(const transcribe::PhraseBoost & b, const std::vector<int32_t> & tokens, int * end_state = nullptr) {
++    int   state = transcribe::PhraseBoost::root;
++    float total = 0.0f;
++    for (const int32_t t : tokens) {
++        total += b.delta(state, t);
++        state = b.next(state, t);
++    }
++    if (end_state != nullptr) {
++        *end_state = state;
++    }
++    return total;
++}
++
++}  // namespace
++
++int main(void) {
++    const Phrases terms = {
++        { 1, 2, 3 },
++        { 2, 4 },
++        {},
++        { 1, 2, 3 }
++    };
++    transcribe::PhraseBoost b;
++    b.build(terms, 1.0f);
++
++    // A term's first piece earns nothing; each later matched piece earns the
++    // score; an unrelated token earns nothing.
++    expect("start a term", b.delta(transcribe::PhraseBoost::root, 1), 0.0f);
++    expect("continue a term", b.delta(b.next(transcribe::PhraseBoost::root, 1), 2), 1.0f);
++    expect("unrelated from root", b.delta(transcribe::PhraseBoost::root, 9), 0.0f);
++    expect("complete term", walk(b, { 1, 2, 3 }), 2.0f);
++
++    // A completed term keeps its bonus whatever follows.
++    expect("completed then unrelated", walk(b, { 1, 2, 3, 9, 9 }), 2.0f);
++
++    // A broken match gives back exactly what it had earned.
++    expect("broken match", walk(b, { 1, 2, 9 }), 0.0f);
++    expect("broken at once", walk(b, { 1, 9 }), 0.0f);
++
++    // Falling back keeps the suffix that still matches another term:
++    // 1 2 then 4 completes {2, 4} through the failure link.
++    int state = 0;
++    expect("suffix completes another term", walk(b, { 1, 2, 4 }, &state), 1.0f);
++    expect("and keeps it", walk(b, { 1, 2, 4, 9 }), 1.0f);
++
++    // A term completed only as the tail of a longer unfinished match is not
++    // kept when that match breaks: {2, 3} inside {1, 2, 3, 4}.
++    const Phrases tail_terms = {
++        { 1, 2, 3, 4 },
++        { 2, 3 }
++    };
++    transcribe::PhraseBoost tail;
++    tail.build(tail_terms, 1.0f);
++    expect("tail term on its own", walk(tail, { 2, 3, 9 }), 1.0f);
++    expect("tail term inside a broken match", walk(tail, { 1, 2, 3, 9 }), 0.0f);
++
++    // apply() adds exactly delta() to each non-blank token and leaves blank.
++    int s12 = 0;
++    walk(b, { 1, 2 }, &s12);
++    std::vector<float> logits(6, 0.0f);
++    b.apply(s12, logits.data(), static_cast<int>(logits.size()), /*blank=*/5);
++    for (int t = 0; t < 5; ++t) {
++        expect("apply matches delta", logits[static_cast<size_t>(t)], b.delta(s12, t));
++    }
++    expect("blank untouched", logits[5], 0.0f);
++
++    // No phrases: empty, and every score is zero.
++    transcribe::PhraseBoost none;
++    none.build({}, 2.0f);
++    if (!none.empty()) {
++        std::fprintf(stderr, "FAIL empty automaton reports terms\n");
++        ++g_failures;
++    }
++    expect("empty automaton", none.delta(transcribe::PhraseBoost::root, 1), 0.0f);
++
++    if (g_failures == 0) {
++        std::printf("phrase_boost_unit: ok\n");
++    }
++    return g_failures == 0 ? 0 : 1;
++}

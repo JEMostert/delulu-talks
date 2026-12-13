@@ -27,6 +27,7 @@ const HEARD: &str = "the secret plan is ready";
 
 /// A scripted machine: answers from its fields and records what the daemon did.
 struct Fake {
+    prompts: Mutex<Vec<Option<Prompt>>>,
     transcripts: Mutex<VecDeque<Result<String, String>>>,
     /// While set, transcription waits until `release` is notified.
     hold_transcription: AtomicBool,
@@ -54,6 +55,7 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         Self {
+            prompts: Mutex::default(),
             transcripts: Mutex::new(VecDeque::new()),
             hold_transcription: AtomicBool::new(false),
             release: Notify::new(),
@@ -122,9 +124,10 @@ impl Platform for Fake {
         &self,
         _: Vec<f32>,
         _: Language,
-        _: Option<Prompt>,
+        prompt: Option<Prompt>,
     ) -> BoxFuture<'_, Result<Transcript, String>> {
         Box::pin(async move {
+            self.prompts.lock().unwrap().push(prompt);
             self.transcribing.notify_one();
             if self.hold_transcription.load(Ordering::SeqCst) {
                 self.release.notified().await;
@@ -326,6 +329,40 @@ async fn a_dictation_is_typed_saved_and_listed() {
         .call("history.list", json!({"query": "nothing like it"}))
         .await;
     assert_eq!(none["result"]["total"], 0, "{none}");
+}
+
+#[tokio::test]
+async fn history_list_pages_and_counts_matches_in_range() {
+    let s = start(Fake::new(), |data| {
+        let rows = (1..=55)
+            .map(|i| {
+                json!({
+                    "id": i.to_string(), "createdAt": i, "text": "Één café",
+                    "language": "nl", "model": "m", "audioMs": 1, "sttMs": 1, "totalMs": 1
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(data.join("history.jsonl"), rows).unwrap();
+    });
+    let mut c = Client::open(&s.socket).await;
+    let first = c.call("history.list", json!({})).await;
+    assert_eq!(first["result"]["total"], 55);
+    assert_eq!(first["result"]["entries"].as_array().unwrap().len(), 50);
+    let next = c
+        .call(
+            "history.list",
+            json!({
+                "query": "cafe é", "since": 4, "offset": 50, "limit": 1
+            }),
+        )
+        .await;
+    let page = &next["result"];
+    assert_eq!(page["total"], 52);
+    assert_eq!(page["offset"], 50);
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(page["entries"][0]["id"], "5");
 }
 
 #[tokio::test]
@@ -614,4 +651,87 @@ async fn settings_and_vocabulary_changed_in_the_window_apply_to_the_next_dictati
     assert_eq!(asked.len(), 1);
     assert!(asked[0].0, "cleanup was still off");
     assert_eq!(asked[0].1, ["Tauri", "T3 Code"]);
+
+    settings.models.stt = delulu_models::PARAKEET_ULTRA.id.into();
+    settings.cleanup = false;
+    settings.smart_context = false;
+    let saved = c.call("settings.set", json!({"settings": settings})).await;
+    assert_eq!(saved["result"]["cleanup"], false, "{saved}");
+    c.call("dictation.toggle", json!({})).await;
+    c.call("dictation.toggle", json!({})).await;
+    until(
+        &s.daemon,
+        "Parakeet with cleanup and context off",
+        idle_after(2),
+    )
+    .await;
+    assert_eq!(
+        s.fake.prompts.lock().unwrap()[1],
+        Some(Prompt {
+            vocabulary: vec!["Tauri".into(), "T3 Code".into()],
+            ..Prompt::default()
+        })
+    );
+
+    c.call(
+        "vocabulary.change",
+        json!({"op": "setEnabled", "id": id, "enabled": false}),
+    )
+    .await;
+    c.call("dictation.toggle", json!({})).await;
+    c.call("dictation.toggle", json!({})).await;
+    until(&s.daemon, "Parakeet with no enabled shelves", idle_after(3)).await;
+    assert_eq!(s.fake.prompts.lock().unwrap()[2], None);
+}
+
+#[tokio::test]
+async fn cleanup_selection_is_independent_of_enablement_and_download_consent() {
+    let s = start(Fake::new(), |_| {});
+    let mut client = Client::open(&s.socket).await;
+    let mut settings = s.daemon.snapshot().settings.unwrap();
+    let large = delulu_models::GEMMA_4_E4B.id;
+    let small = delulu_models::GEMMA_4_E2B.id;
+    assert_eq!(settings.models.cleanup.as_deref(), Some(large));
+    client.call("cleanup.start", json!({})).await;
+    assert!(s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+
+    settings.models.cleanup = Some(small.into());
+    let saved = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert_eq!(saved["result"]["models"]["cleanup"], small, "{saved}");
+    assert_eq!(saved["result"]["cleanup"], false);
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+
+    settings.models.cleanup = None;
+    let old = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert_eq!(old["result"]["models"]["cleanup"], small);
+    settings.models.cleanup = Some("small".into());
+    let invalid = client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    assert!(invalid.get("error").is_some());
+    assert_eq!(
+        s.daemon
+            .snapshot()
+            .settings
+            .unwrap()
+            .models
+            .cleanup
+            .as_deref(),
+        Some(small)
+    );
+    client.call("cleanup.start", json!({})).await;
+    client.call("cleanup.cancel", json!({})).await;
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
+    // Re-entering setup after a speech model goes missing isn't fresh consent.
+    settings.cleanup = true;
+    settings.models.cleanup = Some(small.into());
+    client
+        .call("settings.set", json!({"settings": settings}))
+        .await;
+    client.call("setup.finish", json!({})).await;
+    assert!(!s.daemon.snapshot().setup.unwrap().cleanup_model_ok);
 }

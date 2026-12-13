@@ -5,6 +5,7 @@ import type {
   HistoryEntry,
   ModelDownload,
   CleanupStatus,
+  CleanupModel,
   Shelf,
   Radio,
   RadioFeedback,
@@ -38,6 +39,7 @@ let settings: Settings = {
   firstRunDone: !new URLSearchParams(location.search).has("firstRun"),
   cleanup: true,
   smartContext: true,
+  cleanupModel: "gemma-4-e4b",
   cleanupModelOk: true,
   radio: new URLSearchParams(location.search).has("radio"),
   historyRetentionDays: 0,
@@ -48,10 +50,37 @@ let settings: Settings = {
 // ?radio&onair (Delulu FM already playing).
 const params = new URLSearchParams(location.search);
 const cleanupParam = params.get("cleanup") as CleanupStatus["state"] | null;
+if (params.get("cleanupModel") === "e2b") settings.cleanupModel = "gemma-4-e2b";
+const cleanupModels: CleanupModel[] = [
+  {
+    id: "gemma-4-e4b",
+    label: "Gemma 4 E4B",
+    default: true,
+    license: "Gemma",
+    bytes: 5_154_941_280,
+    downloaded: true,
+    url: "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf",
+  },
+  {
+    id: "gemma-4-e2b",
+    label: "Gemma 4 E2B",
+    default: false,
+    license: "Gemma",
+    bytes: 3_349_516_256,
+    downloaded: false,
+    url: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf",
+  },
+];
+const selectedCleanup = () =>
+  cleanupModels.find((m) => m.id === settings.cleanupModel)!;
+selectedCleanup().downloaded =
+  cleanupParam !== "missing" && cleanupParam !== "downloading";
+let cancelAlternative = false;
 let cleanupStatus: CleanupStatus = {
+  model: settings.cleanupModel,
   state: cleanupParam ?? "ready",
   doneBytes: 2500000000,
-  totalBytes: 5154941280,
+  totalBytes: selectedCleanup().bytes,
   error: cleanupParam === "error" ? "Could not load cleanup." : null,
   backend: null,
 };
@@ -59,6 +88,34 @@ if (cleanupParam === "off") settings.cleanup = false;
 if (cleanupParam === "missing") settings.cleanupModelOk = false;
 let voiceReady = params.get("voice") === "ready";
 let voiceInstalling = false;
+let stoppedPreview = 0;
+// A short, quiet tone exercises the same binary WAV playback as the desktop.
+function mockVoiceWav() {
+  const count = 32000;
+  const bytes = new ArrayBuffer(44 + count * 2);
+  const wav = new DataView(bytes);
+  const tag = (offset: number, value: string) =>
+    new Uint8Array(bytes, offset, value.length).set(
+      new TextEncoder().encode(value),
+    );
+  tag(0, "RIFF");
+  wav.setUint32(4, bytes.byteLength - 8, true);
+  tag(8, "WAVEfmt ");
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, 16000, true);
+  wav.setUint32(28, 32000, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  tag(36, "data");
+  wav.setUint32(40, count * 2, true);
+  for (let i = 0; i < count; i++) {
+    const envelope = Math.sin((i / count) * Math.PI * 4) ** 2;
+    wav.setInt16(44 + i * 2, 3000 * envelope * Math.sin(i * 0.1), true);
+  }
+  return bytes;
+}
 const voiceChoice = { voice: "F1", radioVoice: "M1" };
 let cleanupDownload: ReturnType<typeof setInterval> | undefined;
 const demoShelves = (): Shelf[] => [
@@ -223,7 +280,8 @@ const sampleEntry = (i: number, createdAt: number): HistoryEntry => {
     model: settings.model,
     audioMs,
     sttMs: 180 + (i % 4) * 70,
-    totalMs: 260 + (i % 5) * 90,
+    cleanupMs: i === 0 ? 314 : undefined,
+    totalMs: i === 0 ? 542 : 260 + (i % 4) * 70,
   };
 };
 let history: HistoryEntry[] = params.has("empty")
@@ -554,7 +612,7 @@ let radio: Radio = {
         musicParam === "cpu" ? "CPU" : "Vulkan0 (NVIDIA GeForce RTX 5060 Ti)",
       gpu: musicParam !== "cpu",
     },
-    writer: true,
+    writer: selectedCleanup().downloaded,
     voice: params.get("voice") === "ready",
   },
   music: {
@@ -898,6 +956,16 @@ export async function invoke<T>(
         },
       };
       break;
+    case "preview_voice":
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (Number(args?.id) <= stoppedPreview) throw "Voice preview stopped.";
+      if (!voiceReady || voiceInstalling) throw "Voice model unavailable.";
+      if (params.has("previewError")) throw "Could not generate voice preview.";
+      result = mockVoiceWav();
+      break;
+    case "stop_voice_preview":
+      stoppedPreview = Math.max(stoppedPreview, Number(args?.id));
+      break;
     case "set_voice":
       if (args?.role === "radio") voiceChoice.radioVoice = String(args?.voice);
       else voiceChoice.voice = String(args?.voice);
@@ -1179,10 +1247,35 @@ export async function invoke<T>(
       result = radio;
       break;
     }
+    case "list_cleanup_models":
+      result = cleanupModels.map((m) => ({ ...m }));
+      break;
+    case "download_cleanup_model": {
+      const m = cleanupModels.find((entry) => entry.id === args?.id);
+      if (!m || m.id === settings.cleanupModel)
+        throw "Choose another cleanup model";
+      const channel = args!.progress as { onmessage: (n: number) => void };
+      cancelAlternative = false;
+      for (let n = 1; n <= 10; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (cancelAlternative) throw "cancelled";
+        channel.onmessage(Math.round((n * m.bytes) / 10));
+      }
+      m.downloaded = true;
+      break;
+    }
+    case "cancel_cleanup_model":
+      cancelAlternative = true;
+      break;
     case "get_cleanup_status":
       result = cleanupStatus;
       break;
     case "start_cleanup":
+      if (selectedCleanup().downloaded) {
+        cleanupStatus = { ...cleanupStatus, state: "ready", error: null };
+        emit("cleanup-status", cleanupStatus);
+        break;
+      }
       settings = { ...settings, cleanupModelOk: true };
       cleanupStatus = {
         ...cleanupStatus,
@@ -1202,6 +1295,9 @@ export async function invoke<T>(
         };
         if (cleanupStatus.doneBytes >= cleanupStatus.totalBytes) {
           clearInterval(cleanupDownload);
+          selectedCleanup().downloaded = true;
+          if (radio.readiness)
+            radioUpdate({ readiness: { ...radio.readiness, writer: true } });
           cleanupStatus = { ...cleanupStatus, state: "ready" };
         }
         emit("cleanup-status", cleanupStatus);
@@ -1209,7 +1305,12 @@ export async function invoke<T>(
       break;
     case "cancel_cleanup_download":
       clearInterval(cleanupDownload);
-      cleanupStatus = { ...cleanupStatus, state: "missing" };
+      settings = { ...settings, cleanupModelOk: false };
+      cleanupStatus = {
+        ...cleanupStatus,
+        state: "missing",
+        error: "Download cancelled",
+      };
       emit("cleanup-status", cleanupStatus);
       break;
     case "get_status":
@@ -1220,12 +1321,40 @@ export async function invoke<T>(
       break;
     case "set_settings":
       {
-        const previous = settings.cleanup;
-        settings = args!.settings as Settings;
-        if (previous !== settings.cleanup) {
+        const previous = settings;
+        const next = args!.settings as Settings;
+        const changed = next.cleanupModel !== previous.cleanupModel;
+        settings = {
+          ...next,
+          cleanupModelOk: !changed && previous.cleanupModelOk,
+        };
+        if (
+          settings.historyRetentionDays &&
+          settings.historyRetentionDays !== previous.historyRetentionDays
+        ) {
+          const cutoff = Date.now() - settings.historyRetentionDays * 86400000;
+          history = history.filter((entry) => entry.createdAt >= cutoff);
+        }
+        if (changed || previous.cleanup !== settings.cleanup) {
+          clearInterval(cleanupDownload);
+          if (radio.readiness)
+            radioUpdate({
+              readiness: {
+                ...radio.readiness,
+                writer: selectedCleanup().downloaded,
+              },
+            });
           cleanupStatus = {
-            ...cleanupStatus,
-            state: settings.cleanup ? "missing" : "off",
+            model: settings.cleanupModel,
+            totalBytes: selectedCleanup().bytes,
+            doneBytes: 0,
+            error: null,
+            backend: null,
+            state: !settings.cleanup
+              ? "off"
+              : selectedCleanup().downloaded
+                ? "ready"
+                : "missing",
           };
           emit("cleanup-status", cleanupStatus);
         }
@@ -1324,14 +1453,31 @@ export async function invoke<T>(
       clearInterval(download);
       break;
     case "get_history":
-      result = history
-        .filter((e) =>
-          e.text
-            .toLowerCase()
-            .includes(String(args?.query ?? "").toLowerCase()),
-        )
-        .slice(0, Number(args?.limit ?? 100));
+    case "get_history_page": {
+      const since = Number(args?.since ?? 0);
+      const offset = Number(args?.offset ?? 0);
+      const limit = Number(args?.limit ?? 100);
+      const words = String(args?.query ?? "")
+        .split(/\s+/)
+        .filter(Boolean);
+      const fold = (s: string) =>
+        s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      const matches = history.filter(
+        (entry) =>
+          entry.createdAt >= since &&
+          words.every((word) =>
+            [...word].length < 3
+              ? entry.text.toLowerCase().includes(word.toLowerCase())
+              : fold(entry.text).includes(fold(word)),
+          ),
+      );
+      const entries = matches.slice(offset, offset + limit);
+      result =
+        command === "get_history"
+          ? entries
+          : { entries, total: matches.length };
       break;
+    }
     case "delete_history":
       history = history.filter((e) => e.id !== args?.id);
       break;
@@ -1345,7 +1491,13 @@ export async function invoke<T>(
       result = { kind: "copied", reason: null };
       break;
     case "finish_first_run":
-      settings = { ...settings, firstRunDone: true, cleanupModelOk: true };
+      settings = {
+        ...settings,
+        firstRunDone: true,
+        cleanupModelOk:
+          settings.cleanupModelOk ||
+          (!settings.firstRunDone && settings.cleanup),
+      };
       status = { ...status, phase: "idle" };
       emit("status", status);
       break;

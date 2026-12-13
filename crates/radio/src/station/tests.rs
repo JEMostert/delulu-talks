@@ -46,14 +46,14 @@ impl Fake {
 }
 
 impl Backend for Fake {
-    fn write(&self, prompt: String, _: u32, _: u32) -> Result<String, RadioError> {
+    fn write(&self, prompt: String, _: u32, _: u32) -> Result<(String, &'static str), RadioError> {
         let reply = if prompt.ends_with("Script:") {
             SCRIPT
         } else {
             SONG
         };
         self.writes.lock().unwrap().push(prompt);
-        Ok(reply.into())
+        Ok((reply.into(), "Test writer"))
     }
     fn may_start(&self) -> bool {
         self.may_start.load(Ordering::SeqCst)
@@ -168,6 +168,10 @@ fn restart_keeps_the_written_draft() {
     assert_eq!(fake.composes.load(Ordering::SeqCst), 2);
     assert_eq!(station.snapshot().queue.len(), 1);
     assert_eq!(station.snapshot().stats.failures, 0);
+    assert_eq!(
+        station.snapshot().queue[0].provenance["writer"],
+        "Test writer"
+    );
 }
 
 #[test]

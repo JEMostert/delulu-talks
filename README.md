@@ -21,26 +21,26 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/dictate-light.png">
-    <img src="docs/assets/screenshots/dictate.png" width="100%" alt="The Dictate page: a sidebar with Dictate, Vocabulary, Delulu FM, Voice, Models and Settings; a pearl above the word Ready and “Hold Super Z and talk”; under it every dictation setting on one line each; and on the right the history, one line per dictation with its time, language, topic and how long it took.">
+    <img src="docs/assets/screenshots/dictate.png" width="100%" alt="The Dictate page: a sidebar with Dictate, Vocabulary, Delulu FM, Voice, Models and Settings; a pearl above the word Ready and “Hold Super Z and talk”; under it every dictation setting on one line each; and on the right the history, with a transcript expanded to show word changes, model and timings.">
   </picture>
 </p>
 
 ## What it does
 
-- **Cleans up what you said, not how you said it.** A small local model removes filler words and stutters, drops phrases you took back (“Monday, no sorry, Tuesday”), and adds punctuation. It never rephrases, and if anything goes wrong the raw text is typed instead.
+- **Cleans up what you said, not how you said it.** A small local model removes filler words and stutters, drops phrases you took back (“Monday, no sorry, Tuesday”), and adds punctuation. If an edit appears to change a negation, number, path or command option, the app keeps the raw transcript. These checks can miss mistakes.
 - **Hears what you are talking about.** Cleanup names the topic, such as programming, gaming or finance, and uses it to fix words that were clearly misheard: “merch conflict” becomes “merge conflict” and “nerve it” becomes “nerf it”.
-- **Spells your names and terms your way.** On the **Vocabulary** page you keep shelves of names and terms you say often. Put “T3 Code” on a Programming shelf and “ghthree code” comes out as “T3 Code”. Starter shelves for Programming, Gaming & Discord, and Twitch & Streaming are one click away.
+- **Spells your names and terms your way.** On the **Vocabulary** page you keep shelves of names and terms you say often. Add “T3 Code” to help the engine recognize it. Use **Import list** to check for duplicates before adding a list, search inside a shelf or copy all its terms. Starter shelves for Programming, Gaming & Discord, and Twitch & Streaming are one click away.
 - **Remembers the conversation.** The next dictation hands Whisper the topic’s vocabulary and your last sentence (only when you speak the same language again), so names come out right from the start. It is forgotten after 10 quiet minutes, on restart, or with **Clear topic** in the tray menu, and can be turned off on the **Dictate** page.
 - **Stays out of your way.** While you talk, a small click-through pearl at the bottom of the screen you are working on strings your voice as a row of pearls. It never takes focus.
-- **Keeps a history.** Every transcript is saved in the history on the **Dictate** page before it is typed, with its topic and the raw version behind a **Cleaned up** toggle.
+- **Keeps a history.** Expand a transcript on **Dictate** to see the speech model, how long each step took and which words cleanup changed. Copy or reinsert either version. Search and date filters work across the full history, loaded 50 matches at a time.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshots/vocabulary.png" alt="The Vocabulary page: the shelves Programming, Gaming &amp; Discord and Twitch &amp; Streaming in a list with their term counts and switches, and the terms of the open shelf beside it."></td>
+    <td width="50%"><img src="docs/assets/screenshots/vocabulary.png" alt="The Vocabulary page: the Programming shelf shows a preview with seven new terms and two duplicates."></td>
     <td width="50%"><img src="docs/assets/screenshots/delulu-fm.png" alt="The Delulu FM page: the song on air with its genre and mood, lyrics, the songs up next each with a genre tag, and the mix panel with genre and mood chips, a Shuffle button, a surprise slider and a song length range."></td>
   </tr>
   <tr>
-    <td><sub>The <b>Vocabulary</b> page, with the three starter shelves added.</sub></td>
+    <td><sub>Review a list before adding it to a <b>Vocabulary</b> shelf.</sub></td>
     <td><sub><b>Delulu FM</b>: the song on air, what comes next, and the mix it draws from.</sub></td>
   </tr>
   <tr>
@@ -57,7 +57,7 @@
 
 Download the package for your distribution from the [latest release](https://github.com/JEMostert/delulu-talks/releases/latest): `.pkg.tar.zst` for Arch and CachyOS, `.rpm` for Fedora, or `.deb` for Debian and Ubuntu.
 
-You need a Wayland desktop (GNOME or KDE Plasma) and a Vulkan graphics driver; on GNOME the recording pill also needs XWayland. Setup takes three steps: pick a microphone, allow the shortcut and typing into other apps, and download a speech model: Whisper (574 MB) or Parakeet Ultra (740 MB). The 5.2 GB cleanup model then downloads in the background.
+You need a Wayland desktop (GNOME or KDE Plasma) and a Vulkan graphics driver; on GNOME the recording pill also needs XWayland. Setup takes three steps: pick a microphone, allow the shortcut and typing into other apps, and download a speech model: Whisper (574 MB) or Parakeet Ultra (740 MB). On first setup, the default cleanup model (Gemma 4 E4B, 5.2 GB) then downloads in the background.
 
 ### Apple Silicon Mac
 
@@ -74,8 +74,8 @@ The DMG contains the app, recording pill, model engine and voice CLI. Models and
 </p>
 
 - **Whisper** (Large v3 Turbo, whisper.cpp on Vulkan or Metal) turns your speech into text. From letting go of the key to typed text usually takes well under a second.
-- **Or Parakeet Ultra** (Moondream's post-trained NVIDIA Parakeet TDT 0.6B v3, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)), the faster engine: three to five times faster than Whisper, it runs on the graphics card or, without one, the processor, and recognizes 25 European languages on its own. It takes no vocabulary, so names rely on cleanup. Pick it during setup or on the **Dictate** page; switching takes effect right away and keeps both downloads. To decide between the two on your own voice, see [docs/speech-engines.md](docs/speech-engines.md). Parakeet v3 from earlier versions is replaced by Parakeet Ultra: the app downloads it once and removes the old files.
-- **Cleanup** runs Gemma 4 E4B in a separate helper process, `delulu-engine llm` (llama.cpp with Vulkan or Metal), with the topic and your vocabularies.
+- **Or Parakeet Ultra** (Moondream's post-trained NVIDIA Parakeet TDT 0.6B v3, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)), the faster engine: three to five times faster than Whisper, it runs on the graphics card or, without one, the processor, and recognizes 25 European languages on its own. Enabled vocabulary shelves help it recognize names even with cleanup and smart context off. Pick it during setup or on the **Dictate** page; switching takes effect right away and keeps both downloads. To decide between the two on your own voice, see [docs/speech-engines.md](docs/speech-engines.md). Parakeet v3 from earlier versions is replaced by Parakeet Ultra: the app downloads it once and removes the old files.
+- **Cleanup** runs Gemma 4 in a separate helper process, `delulu-engine llm` (llama.cpp with Vulkan or Metal), with the topic and your vocabularies. E4B is the default. For lower memory use, open **Models → Cleanup**, download **Gemma 4 E2B** (3.35 GB) and click **Use** or, with cleanup off, **Select**. It may miss subtle edits. Both downloads stay on disk, and Delulu FM uses the same selection.
 - **Typing** pastes the result into the focused app through the desktop’s remote-desktop portal; when that is not allowed, the text is copied and you press Ctrl+V.
 - **The recording pill** is its own small program, `delulu-pill` (about 5 MB of memory, no GTK): a layer-shell overlay on KDE Plasma and wlroots desktops, an XWayland window on GNOME. If it cannot draw, the app's built-in GTK pill takes over.
 
@@ -83,7 +83,7 @@ The DMG contains the app, recording pill, model engine and voice CLI. Models and
 
 An optional radio station made on this computer, hidden until you turn on **Settings → Delulu FM**. Every song is new: the cleanup model writes its title, style and lyrics, ACE-Step 1.5 composes it on your graphics card, and between songs an AI host speaks in the station's language through the native voice (Supertonic 3). The **Delulu FM** page shows what is on air with its lyrics, what comes next and what played, and lets you skip, request a song, and set the mix: you switch genres and moods on once, and every song draws one of each at random, at a random length between 2:00 and 4:30 unless you change the range. A surprise slider lets songs come from outside your picks, Shuffle rolls a new mix, and a mix can be saved as a station. You can like or dislike a song, stay on its genre for a while, or save it.
 
-- **What it needs:** Apple Silicon or a graphics card with a Vulkan driver, the music model and the cleanup model. The generator and its Song Planner are explicit downloads on the **Models** page, where you can also cancel or delete it; nothing downloads on its own and dictation never needs it. The host is optional; without the voice model (the **Voice** page) the station plays music only.
+- **What it needs:** Apple Silicon or a graphics card with a Vulkan driver, the music model and the cleanup model. The generator and its Song Planner are explicit downloads on the **Models** page, where you can also cancel or delete it; nothing downloads on its own and dictation never needs it. The host is optional; without the voice model (the **Models** page) the station plays music only.
 - **Generator:** Choose ACE-Step 1.5 Turbo (2B, default) or XL Turbo (4B) on the Delulu FM page. Both use the same Song Planner options: Auto, 0.6B or 4B. The native helper releases graphics memory after each song.
 - **Dictation comes first:** the radio goes quiet while you hold the hotkey, the music engine pauses while you dictate, and no new writing, music or speech starts while you dictate or just after.
 - **Buffering:** a short programme is made ahead of playback (two songs or six minutes, at most three items). When nothing new is ready it replays a recent song. Playback is native, so it keeps playing with the window closed.
@@ -126,7 +126,7 @@ The reel at the top is made in code: a canvas program draws every frame, a Pytho
 
 ## Spoken agent replies
 
-The Linux packages and the macOS app bundle include `delulu`, a small CLI that lets coding agents speak short replies, and gives Delulu FM its host. It does not start dictation or touch the microphone.
+The Linux packages and the macOS app bundle include `delulu`, a small CLI that lets coding agents speak short replies, and gives Delulu FM its host. It does not start dictation or touch the microphone. To audition a voice in the app, open **Voice**, choose a Dutch or English sample or type your own text, then press **Play sample**. Speed and volume apply only to the preview.
 
 ```sh
 delulu setup             # installs ~/.local/bin/delulu and the delulu-speak agent skill
@@ -137,7 +137,7 @@ delulu speak --output /tmp/reply.wav --lang en --voice M2 'Saved, not played.'
 ```
 
 - **Voice:** [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone Inc. runs on the processor in `delulu-engine tts` (ONNX Runtime, no Python, no graphics memory). It speaks Dutch and English, picking the language per sentence (`--lang auto|nl|en`), with ten preset voices (`--voice F1…F5, M1…M5`; the defaults are set on the **Voice** page). Numbers, versions, file names and abbreviations are spelled out first, and a few English developer words inside Dutch get a Dutch respelling; add your own in `~/.local/share/delulu-talks/voice/lexicon-nl.tsv` (`word<TAB>respelling`).
-- **Downloads:** only `delulu install-model` or **Install model** in Settings downloads the model, into `~/.local/share/delulu-talks/models/supertonic-3`, after showing its licence. Without it, `speak` fails with installation guidance and exit code 1.
+- **Downloads:** use `delulu install-model` or download Supertonic 3 on **Models**. The download goes into `~/.local/share/delulu-talks/models/supertonic-3`, after showing its licence. Without it, `speak` fails with installation guidance and exit code 1.
 - **Speed:** sentences stream: the first one plays while the next is made. After a reply the engine stays loaded for five minutes (`keepWarmSeconds` in `voice/settings.json`; 0 means a fresh process per reply), so the next reply skips the 1–2 s start-up.
 - **Behaviour:** `delulu status` prints readiness as JSON. Replies queue under a per-user lock (a waiting reply gives up after ten minutes). Ctrl-C or SIGTERM stops the reply and returns 130 or 143; failures return 1. Input is capped at 16,000 bytes. `--volume` sets the stream volume (0 is silent) and never the system volume. Playback uses PipeWire's `pw-play`.
 - **Chatterbox:** the earlier Chatterbox Turbo voice remains as an opt-in for an existing Python environment: `delulu setup --python /path/to/venv/bin/python`, `delulu install-model --engine chatterbox`, `delulu speak --engine chatterbox …`.

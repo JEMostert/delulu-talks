@@ -43,6 +43,7 @@ use vocabulary::{
     add_preset_shelf, add_shelf, add_terms, delete_shelf, get_vocabulary, remove_term,
     rename_shelf, set_shelf_enabled,
 };
+use voice::preview::{preview_voice, stop_voice_preview, Previews};
 use voice::{get_voice_status, install_voice_model, set_voice};
 
 // macOS embeds the permission plist at this macro's expansion site.
@@ -105,6 +106,8 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Previews::default())
+        .manage(cleanup::AlternativeDownload::default())
         .manage(client::Client::new(socket, toggle))
         .setup(move |app| {
             tray::create(app)?;
@@ -120,13 +123,20 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                window.state::<Previews>().cancel();
+                let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
         .invoke_handler(tauri::generate_handler![
+            cleanup::list_cleanup_models,
+            cleanup::download_cleanup_model,
+            cleanup::cancel_cleanup_model,
             updater::check_update,
             updater::install_update,
             get_voice_status,
+            preview_voice,
+            stop_voice_preview,
             install_voice_model,
             set_voice,
             list_microphones,
@@ -144,6 +154,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
             client::cmd_prepare_insert,
             client::cmd_change_hotkey,
             client::cmd_get_history,
+            client::cmd_get_history_page,
             client::cmd_delete_history,
             client::cmd_clear_history,
             client::cmd_copy_text,
@@ -189,7 +200,11 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         ])
         .build(app_context())
         .expect("Tauri failed")
-        .run(|_, _| {});
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Previews>().shutdown();
+            }
+        });
 }
 
 /// The window runs dictation itself, as it did before the daemon.
@@ -197,7 +212,6 @@ fn run_app() {
     let store = Arc::new(Store::open_default().expect("open store"));
     Store::start_daily_pruning(&store);
     let initial_state = store.state();
-    let initial_settings = store.settings();
     let save_store = store.clone();
     let inserter = Inserter::new(
         initial_state.remote_desktop_token,
@@ -215,12 +229,7 @@ fn run_app() {
     let no_portals = std::env::var("DELULU_NO_PORTALS").as_deref() == Ok("1");
     let data_dir = store.data_dir().to_string_lossy().into_owned();
     let app_slot: cleanup::AppSlot = Default::default();
-    let cleanup = cleanup::supervisor(
-        &store,
-        initial_settings.cleanup,
-        delulu_stt::file_ready(&store.models_dir(), &cleanup::CLEANUP_MODEL),
-        app_slot.clone(),
-    );
+    let cleanup = cleanup::supervisor(&store, app_slot.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if args.iter().any(|a| a == "--toggle") {
@@ -235,6 +244,8 @@ fn run_app() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Previews::default())
+        .manage(cleanup::AlternativeDownload::default())
         .manage(Shell {
             store,
             status: Mutex::new(Status {
@@ -344,13 +355,20 @@ fn run_app() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                window.state::<Previews>().cancel();
+                let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
         .invoke_handler(tauri::generate_handler![
+            cleanup::list_cleanup_models,
+            cleanup::download_cleanup_model,
+            cleanup::cancel_cleanup_model,
             updater::check_update,
             updater::install_update,
             get_voice_status,
+            preview_voice,
+            stop_voice_preview,
             install_voice_model,
             set_voice,
             get_status,
@@ -368,6 +386,7 @@ fn run_app() {
             prepare_insert,
             change_hotkey,
             get_history,
+            get_history_page,
             delete_history,
             clear_history,
             copy_text,
@@ -415,6 +434,7 @@ fn run_app() {
         .expect("Tauri failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                app.state::<Previews>().shutdown();
                 radio::shutdown(app);
             }
         });

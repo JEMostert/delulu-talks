@@ -173,7 +173,7 @@ fn main() {
                 .unwrap_or_else(|| {
                     let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
                     home.join(".local/share/delulu-talks/models")
-                        .join(delulu_cleanup::MODEL_FILE)
+                        .join(delulu_models::GEMMA_4_E4B.path)
                 });
             let cleaner = Cleaner::start(
                 &PathBuf::from(helper),

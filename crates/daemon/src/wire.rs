@@ -85,8 +85,7 @@ pub fn history_entry(entry: delulu_store::HistoryEntry) -> HistoryEntry {
     }
 }
 
-/// The settings as the protocol shows them. Read-only for now: the window still
-/// edits `settings.json` through its own commands (work package C3c).
+/// The settings shared with the window and other daemon clients.
 pub fn settings(s: &delulu_store::Settings) -> Settings {
     use delulu_store::{InsertMode as StoreInsert, Theme as StoreTheme};
     Settings {
@@ -116,7 +115,7 @@ pub fn settings(s: &delulu_store::Settings) -> Settings {
         history_days: (s.history_retention_days > 0).then_some(s.history_retention_days),
         models: RoleModels {
             stt: s.model.clone(),
-            cleanup: Some(delulu_models::GEMMA_4_E4B.id.into()),
+            cleanup: Some(s.cleanup_model.clone()),
             tts: None,
             music: None,
             chat: None,
@@ -148,6 +147,19 @@ pub fn apply_settings(from: &Settings, to: &mut delulu_store::Settings) {
     };
     to.overlay = from.pill;
     to.cleanup = from.cleanup;
+    // A client predating this choice can omit it. Never transfer download
+    // consent from one file to another.
+    if let Some(model) = from
+        .models
+        .cleanup
+        .as_deref()
+        .and_then(delulu_models::cleanup_model)
+    {
+        if to.cleanup_model != model.id {
+            to.cleanup_model = model.id.into();
+            to.cleanup_model_ok = false;
+        }
+    }
     to.smart_context = from.smart_context;
     to.radio = from.show_radio;
     to.history_retention_days = from.history_days.unwrap_or(0);
@@ -193,7 +205,7 @@ pub fn cleanup_worker(status: &CleanupStatus) -> WorkerStatus {
     };
     WorkerStatus {
         state,
-        model: Some(delulu_models::GEMMA_4_E4B.id.into()),
+        model: Some(status.model.into()),
         device: status.backend.clone(),
         error: status.error.clone(),
         progress: (status.state == "downloading").then_some(Progress {
@@ -253,6 +265,7 @@ mod tests {
             theme: delulu_store::Theme::Dark,
             overlay: false,
             cleanup: false,
+            cleanup_model: delulu_models::GEMMA_4_E2B.id.into(),
             smart_context: false,
             cleanup_model_ok: true,
             radio: true,

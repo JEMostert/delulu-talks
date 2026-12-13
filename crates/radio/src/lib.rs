@@ -1,6 +1,6 @@
 //! Delulu FM: an optional radio station made on this computer.
 //!
-//! Gemma 4 E4B (the cleanup model) writes each song's title, style and lyrics and the
+//! Gemma 4 (the cleanup model) writes each song's title, style and lyrics and the
 //! host's lines; YuE2 makes the music natively in the `delulu-engine music` helper (see
 //! `music`); the host speaks through `delulu speak` with the native voice
 //! (Supertonic 3, in the station's language). This crate holds the station, its storage and the native player; the app

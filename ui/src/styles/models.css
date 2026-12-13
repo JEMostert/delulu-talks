@@ -49,9 +49,19 @@
 .models-table .models-name {
   font-weight: 620;
 }
+.models-detail {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  font-weight: 450;
+}
+.models-table .models-name:has(.models-detail) {
+  padding-block: 9px;
+}
 /* Names and users wrap only when the window is too narrow for them. */
 .models-table tbody th[scope="row"],
-.models-table td.muted {
+.models-table td.muted:not(.num) {
   white-space: normal;
   line-height: 1.25;
 }

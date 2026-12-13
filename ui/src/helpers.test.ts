@@ -49,6 +49,7 @@ test("maps language names and settings without changing other values", () => {
     overlay: true,
     firstRunDone: true,
     cleanup: true,
+    cleanupModel: "gemma-4-e4b",
     cleanupModelOk: true,
     smartContext: true,
     radio: false,

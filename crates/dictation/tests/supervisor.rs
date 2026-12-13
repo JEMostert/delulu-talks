@@ -30,6 +30,7 @@ fn helper(dir: &Path, die: Die) -> PathBuf {
         r#"#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = llm ] || exit 2
+echo "$3" > "$here/model"
 echo $$ > "$here/pid"
 echo '{{"type":"ready","backend":"Fake: test","loadMs":1}}'
 while IFS= read -r line; do
@@ -46,6 +47,7 @@ done
 }
 
 const WANT: Want = Want {
+    model: &delulu_models::GEMMA_4_E4B,
     enabled: true,
     first_run_done: true,
     model_ok: true,
@@ -55,8 +57,7 @@ const WANT: Want = Want {
 fn start(dir: &Path, die: Die) -> (Arc<Supervisor>, mpsc::Receiver<CleanupStatus>) {
     let (tx, rx) = mpsc::channel();
     let supervisor = Supervisor::new(
-        true,
-        true,
+        WANT,
         dir.to_owned(),
         Box::new(move |status| {
             let _ = tx.send(status);
@@ -91,6 +92,23 @@ fn ready(rx: &mpsc::Receiver<CleanupStatus>, dir: &Path, within: Duration) -> u3
 fn kill(pid: u32) {
     // SAFETY: plain syscall on a helper this test started.
     assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
+}
+
+#[test]
+fn switching_installed_models_reloads_the_shared_helper_with_the_selected_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (supervisor, rx) = start(dir.path(), Die::Never);
+    let mut previous = ready(&rx, dir.path(), Duration::from_secs(10));
+    for model in [&delulu_models::GEMMA_4_E2B, &delulu_models::GEMMA_4_E4B] {
+        supervisor.sync(Want { model, ..WANT });
+        let pid = ready(&rx, dir.path(), Duration::from_secs(5));
+        assert_ne!(pid, previous);
+        previous = pid;
+        let loaded = std::fs::read_to_string(dir.path().join("model")).unwrap();
+        assert_eq!(Path::new(loaded.trim()), dir.path().join(model.path));
+        assert_eq!(supervisor.status().model, model.id);
+        assert_eq!(supervisor.status().total_bytes, model.bytes);
+    }
 }
 
 #[test]

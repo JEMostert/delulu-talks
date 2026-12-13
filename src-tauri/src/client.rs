@@ -15,7 +15,7 @@ use crate::ipc::apply_autostart;
 use crate::state::Status;
 use crate::{radio, tray};
 use delulu_desktop::insert::Inserter;
-use delulu_dictation::cleanup::{CleanupStatus, CLEANUP_MODEL};
+use delulu_dictation::cleanup::CleanupStatus;
 use delulu_proto::api::*;
 use delulu_proto::state::{self as proto, AppState, DictationOutcome, DictationPhase, WorkerState};
 use serde_json::Value;
@@ -369,14 +369,16 @@ fn notify(app: &tauri::AppHandle, notices: Vec<Notice>) {
                 let _ = app.emit("mic-level", rms(level));
             }
             Notice::Status => publish(app),
-            Notice::Dictation => {
+            Notice::Dictation | Notice::Cleanup => {
                 publish(app);
                 let _ = app.emit(
                     "cleanup-status",
                     cleanup_status(client(app).snapshot().as_ref()),
                 );
-                tell_outcome(app);
-                toggle_if_pending(app);
+                if notice == Notice::Dictation {
+                    tell_outcome(app);
+                    toggle_if_pending(app);
+                }
             }
             Notice::History => tell_outcome(app),
             Notice::Refresh => {
@@ -401,6 +403,7 @@ fn notify(app: &tauri::AppHandle, notices: Vec<Notice>) {
 pub(crate) enum Notice {
     Status,
     Dictation,
+    Cleanup,
     History,
     Level(f32),
     /// Events were missed: fetch a new snapshot.
@@ -472,8 +475,18 @@ impl Mirror {
                 vec![Notice::Status]
             }
             Event::Settings { settings } => {
+                // Off and missing share the same wire state. A toggle alone
+                // can change the window's cleanup status.
+                let changed = state.settings.as_ref().is_some_and(|old| {
+                    old.cleanup != settings.cleanup
+                        || selected_model(old).id != selected_model(&settings).id
+                });
                 state.settings = Some(settings);
-                vec![Notice::Status]
+                vec![if changed {
+                    Notice::Cleanup
+                } else {
+                    Notice::Status
+                }]
             }
             Event::History { page } => {
                 state.history = Some(page);
@@ -504,7 +517,7 @@ fn data_dir() -> String {
         .unwrap_or_default()
 }
 
-fn models_dir() -> PathBuf {
+pub(crate) fn models_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_default()
         .join("delulu-talks")
@@ -580,12 +593,23 @@ pub(crate) fn status(state: Option<&AppState>, data_dir: String) -> Status {
     }
 }
 
+fn selected_model(settings: &proto::Settings) -> &'static delulu_models::Model {
+    settings
+        .models
+        .cleanup
+        .as_deref()
+        .and_then(delulu_models::cleanup_model)
+        .unwrap_or(&delulu_models::GEMMA_4_E4B)
+}
+
 /// The app's cleanup status, from the daemon's cleanup worker.
 pub(crate) fn cleanup_status(state: Option<&AppState>) -> CleanupStatus {
+    let default = &delulu_models::GEMMA_4_E4B;
     let off = CleanupStatus {
+        model: default.id,
         state: "off",
         done_bytes: 0,
-        total_bytes: CLEANUP_MODEL.bytes,
+        total_bytes: default.bytes,
         error: None,
         backend: None,
     };
@@ -595,7 +619,14 @@ pub(crate) fn cleanup_status(state: Option<&AppState>) -> CleanupStatus {
     let w = &state.dictation.cleanup;
     let enabled = state.settings.as_ref().is_some_and(|s| s.cleanup);
     let progress = w.progress;
+    let model = w
+        .model
+        .as_deref()
+        .and_then(delulu_models::cleanup_model)
+        .or_else(|| state.settings.as_ref().map(selected_model))
+        .unwrap_or(default);
     CleanupStatus {
+        model: model.id,
         state: match w.state {
             WorkerState::Off if enabled => "missing",
             WorkerState::Off => "off",
@@ -605,7 +636,7 @@ pub(crate) fn cleanup_status(state: Option<&AppState>) -> CleanupStatus {
             WorkerState::Error => "error",
         },
         done_bytes: progress.map_or(0, |p| p.done_bytes),
-        total_bytes: progress.map_or(CLEANUP_MODEL.bytes, |p| p.total_bytes),
+        total_bytes: progress.map_or(model.bytes, |p| p.total_bytes),
         error: w.error.clone(),
         backend: w.device.clone(),
     }
@@ -756,11 +787,24 @@ pub(crate) async fn cmd_set_settings(
             settings: delulu_daemon::wire::settings(&settings),
         })
         .await?;
+    if selected_model(&saved).id != settings.cleanup_model {
+        return Err("Update and restart the daemon to use this cleanup model.".into());
+    }
     let old_login = before.settings.as_ref().map(|s| s.start_at_login);
     if old_login != Some(saved.start_at_login) {
         apply_autostart(&app, saved.start_at_login)?;
     }
     let mut state = before;
+    if state
+        .settings
+        .as_ref()
+        .is_some_and(|old| selected_model(old).id != selected_model(&saved).id)
+    {
+        remember_consent(&app, false);
+        if let Some(setup) = &mut state.setup {
+            setup.cleanup_model_ok = false;
+        }
+    }
     state.settings = Some(saved);
     settings_view(&state)
 }
@@ -891,14 +935,28 @@ pub(crate) async fn cmd_get_history(
     query: Option<String>,
     limit: usize,
 ) -> Result<Vec<proto::HistoryEntry>, String> {
-    let page = client(&app)
+    let limit = limit.min(u32::MAX as usize) as u32;
+    Ok(cmd_get_history_page(app, query, None, 0, limit)
+        .await?
+        .entries)
+}
+
+#[tauri::command(rename = "get_history_page")]
+pub(crate) async fn cmd_get_history_page(
+    app: tauri::AppHandle,
+    query: Option<String>,
+    since: Option<i64>,
+    offset: u32,
+    limit: u32,
+) -> Result<proto::HistoryPage, String> {
+    client(&app)
         .call(HistoryListParams {
             query,
-            offset: 0,
-            limit: limit.min(u32::MAX as usize) as u32,
+            since,
+            offset,
+            limit,
         })
-        .await?;
-    Ok(page.entries)
+        .await
 }
 
 #[tauri::command(rename = "delete_history")]
@@ -940,6 +998,24 @@ pub(crate) async fn cmd_reinsert(app: tauri::AppHandle, id: String, raw: Option<
 
 // ------------------------------------------------------------------ cleanup
 
+pub(crate) fn selected_cleanup(app: &tauri::AppHandle) -> Result<&'static str, String> {
+    let settings = snapshot_or_down(app)?.settings.ok_or(DAEMON_DOWN)?;
+    Ok(selected_model(&settings).id)
+}
+
+// The daemon publishes a Settings event, but consent lives in Setup, which
+// only travels with a full snapshot. Mirror successful local changes too.
+fn remember_consent(app: &tauri::AppHandle, accepted: bool) {
+    if let Some(setup) = client(app)
+        .mirror()
+        .state
+        .as_mut()
+        .and_then(|s| s.setup.as_mut())
+    {
+        setup.cleanup_model_ok = accepted;
+    }
+}
+
 #[tauri::command(rename = "get_cleanup_status")]
 pub(crate) fn cmd_get_cleanup_status(app: tauri::AppHandle) -> CleanupStatus {
     cleanup_status(client(&app).snapshot().as_ref())
@@ -947,12 +1023,16 @@ pub(crate) fn cmd_get_cleanup_status(app: tauri::AppHandle) -> CleanupStatus {
 
 #[tauri::command(rename = "start_cleanup")]
 pub(crate) async fn cmd_start_cleanup(app: tauri::AppHandle) -> Result<(), String> {
-    client(&app).call(CleanupStartParams {}).await.map(|_| ())
+    client(&app).call(CleanupStartParams {}).await?;
+    remember_consent(&app, true);
+    Ok(())
 }
 
 #[tauri::command(rename = "cancel_cleanup_download")]
-pub(crate) async fn cmd_cancel_cleanup_download(app: tauri::AppHandle) {
-    let _ = client(&app).call(CleanupCancelParams {}).await;
+pub(crate) async fn cmd_cancel_cleanup_download(app: tauri::AppHandle) -> Result<(), String> {
+    client(&app).call(CleanupCancelParams {}).await?;
+    remember_consent(&app, false);
+    Ok(())
 }
 
 // ------------------------------------------------------------------ vocabulary
@@ -1366,6 +1446,22 @@ mod tests {
             cleanup_model_ok: false,
         });
         assert_eq!(status(Some(&state), String::new()).phase, "needsSetup");
+    }
+
+    #[test]
+    fn cleanup_size_follows_the_worker_or_an_older_snapshot_without_a_worker_id() {
+        let mut state = snapshot(1, DictationPhase::Idle);
+        let small = &delulu_models::GEMMA_4_E2B;
+        state.dictation.cleanup.model = Some(small.id.into());
+        assert_eq!(cleanup_status(Some(&state)).total_bytes, small.bytes);
+        state.dictation.cleanup.model = None;
+        state.settings.as_mut().unwrap().models.cleanup = Some(small.id.into());
+        assert_eq!(cleanup_status(Some(&state)).model, small.id);
+        state.settings.as_mut().unwrap().models.cleanup = None;
+        assert_eq!(
+            cleanup_status(Some(&state)).model,
+            delulu_models::GEMMA_4_E4B.id
+        );
     }
 
     #[test]

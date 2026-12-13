@@ -120,7 +120,7 @@ pub trait StopPorts {
     async fn stop_recording(&self) -> Recorded;
     /// Read after the recorder stopped, so a change saved meanwhile applies.
     fn settings(&self) -> Settings;
-    fn whisper_prompt(&self) -> Option<delulu_stt::Prompt>;
+    fn speech_prompt(&self, settings: &Settings) -> Option<delulu_stt::Prompt>;
     async fn transcribe(
         &self,
         samples: Vec<f32>,
@@ -165,19 +165,14 @@ pub async fn run_stop(ports: &impl StopPorts, req: StopRequest) -> StopOutcome {
 // dictation state machine asks for each, with the settings read once after the
 // recording stopped.
 
-/// The clip to a transcript: the language rules and, with smart context, the
-/// Whisper prompt from the last dictation, which the engine fits to the clip's
-/// language. An empty text means nothing was heard.
+/// Apply the language rules and model-specific speech hints. An empty text
+/// means nothing was heard.
 pub async fn transcribe_clip(
     ports: &impl StopPorts,
     settings: &Settings,
     samples: Vec<f32>,
 ) -> Result<delulu_stt::Transcript, String> {
-    let prompt = if settings.smart_context {
-        ports.whisper_prompt()
-    } else {
-        None
-    };
+    let prompt = ports.speech_prompt(settings);
     ports
         .transcribe(
             samples,
@@ -229,6 +224,7 @@ pub async fn deliver_and_save(
     let released = ports.wait_release().await;
     let delivery_start = Instant::now();
     let insert = ports.deliver(&text, settings.insert, !released).await;
+    let delivered_at = Instant::now();
     let entry = match entry {
         Ok(entry) => entry,
         Err(e) => {
@@ -238,7 +234,7 @@ pub async fn deliver_and_save(
             };
         }
     };
-    let total = total_ms(start, req.was_held, ports.last_release(), Instant::now());
+    let total = total_ms(start, req.was_held, ports.last_release(), delivered_at);
     let entry = match ports.set_total_ms(&entry.id, total) {
         Ok(updated) => updated,
         Err(e) => {
@@ -251,8 +247,8 @@ pub async fn deliver_and_save(
         transcript.audio_ms,
         transcript.elapsed_ms,
         entry.cleanup_ms.map_or("-".into(), |ms| ms.to_string()),
-        delivery_start.elapsed().as_millis(),
-        start.elapsed().as_millis(),
+        delivered_at.duration_since(delivery_start).as_millis(),
+        total,
         transcript.language,
         entry.model,
         entry.topic.as_deref().unwrap_or("-"),
@@ -353,7 +349,7 @@ mod tests {
         fn settings(&self) -> Settings {
             Settings::default()
         }
-        fn whisper_prompt(&self) -> Option<delulu_stt::Prompt> {
+        fn speech_prompt(&self, _: &Settings) -> Option<delulu_stt::Prompt> {
             None
         }
         async fn transcribe(
@@ -465,6 +461,11 @@ mod tests {
         let total = app.history.borrow()[0].total_ms;
         assert!((500..1500).contains(&total), "total {total} ms");
         assert_eq!(event.entry.total_ms, total);
+        assert!(app
+            .logs
+            .borrow()
+            .iter()
+            .any(|line| line.contains(&format!(" total={total}ms "))));
     }
 
     #[tokio::test]

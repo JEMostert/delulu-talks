@@ -19,6 +19,7 @@ type ModelRow = {
   name: string;
   /** Extra words about the model, in its name's tooltip. */
   tip?: string;
+  detail?: string;
   usedBy: string;
   licence: Licence;
   /** On disk (or to download); null when unknown. */
@@ -32,8 +33,6 @@ type ModelRow = {
 type Group = { name: string; extra?: ReactNode; rows: ModelRow[] };
 
 const WHISPER_LICENCE = "https://github.com/openai/whisper/blob/main/LICENSE";
-const GEMMA_PAGE = "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf";
-const GEMMA_BYTES = 5_154_941_280;
 const VOICE_BYTES = 401_291_751;
 /** Licence pages for models whose catalogue entry names none. */
 const licenceUrls: Record<string, string> = {
@@ -177,51 +176,113 @@ export function Models({ state }: { state: AppState }) {
     };
   });
 
-  // Cleanup: Gemma, as Clean up text on Dictate shows it.
-  const cs = cleanupStatus;
-  const cleanupError = cs?.state === "error" || cs?.error ? cs.error : null;
-  const cleanupAction: ReactNode = !cs ? null : cs.state === "off" ? (
-    <button
-      type="button"
-      className="button small"
-      data-tip="Turns on Clean up text"
-      onClick={() => void update("cleanup", true)}
-    >
-      Use
-    </button>
-  ) : cs.state === "downloading" ? (
-    <Progress
-      label="Gemma 4 E4B download"
-      percent={percentOf(cs.doneBytes, cs.totalBytes)}
-      onCancel={() => void ipc.cancelCleanupDownload().catch(fail)}
-    />
-  ) : cs.state === "loading" ? (
-    <Tag>Loading</Tag>
-  ) : cs.state === "ready" ? (
-    <InUse tip={cs.backend ?? undefined} />
-  ) : (
-    <>
-      {cleanupError && <Failed error={cleanupError} />}
-      <Download
-        licence="Gemma"
-        retry={cs.state === "error" || Boolean(cleanupError)}
-        onClick={() => void ipc.startCleanup().catch(fail)}
-      />
-    </>
-  );
-  const cleanupRow: ModelRow = {
-    id: "gemma-4-e4b",
-    name: "Gemma 4 E4B",
-    usedBy: "Dictate · Delulu FM",
-    licence: {
-      name: "Gemma",
-      credit: "Gemma 4 E4B by Google",
-      url: GEMMA_PAGE,
-    },
-    bytes: cs?.totalBytes || GEMMA_BYTES,
-    present: cs?.state === "ready" || cs?.state === "loading",
-    action: cleanupAction,
-  };
+  // Downloading the other model leaves both the selection and the toggle alone.
+  const {
+    models: cleaners,
+    transfer,
+    download: downloadCleanup,
+  } = state.cleanupModels;
+  const cleanupRows = cleaners.map((m): ModelRow => {
+    const selected = settings.cleanupModel === m.id;
+    const cs =
+      selected && cleanupStatus?.model === m.id ? cleanupStatus : undefined;
+    const pending = transfer?.id === m.id ? transfer : undefined;
+    const error = cs?.error || pending?.error;
+    const busy = cleanupStatus?.state === "downloading" || transfer?.busy;
+    const detail = m.default
+      ? "Default · For complex text"
+      : "Less memory · May miss subtle edits";
+    let action: ReactNode;
+    if (pending?.busy || cs?.state === "downloading") {
+      action = (
+        <Progress
+          label={`${m.label} download`}
+          percent={percentOf(pending?.done ?? cs?.doneBytes ?? 0, m.bytes)}
+          onCancel={() =>
+            void (
+              pending?.busy
+                ? ipc.cancelCleanupModel()
+                : ipc.cancelCleanupDownload()
+            ).catch(fail)
+          }
+        />
+      );
+    } else if (cs?.state === "loading") {
+      action = <Tag>Loading</Tag>;
+    } else if (cs?.state === "ready") {
+      action = <InUse tip={cs.backend ?? undefined} />;
+    } else if (selected && cs?.state === "off") {
+      action = (
+        <button
+          type="button"
+          className="button small"
+          onClick={() => void update("cleanup", true)}
+        >
+          Turn on
+        </button>
+      );
+    } else if (selected && cs?.state === "error") {
+      action = (
+        <>
+          {error && <Failed error={error} />}
+          <button
+            type="button"
+            className="button small"
+            onClick={() => void ipc.startCleanup().catch(fail)}
+          >
+            Retry
+          </button>
+        </>
+      );
+    } else if (!m.downloaded || cs?.state === "missing") {
+      action = (
+        <>
+          {error && <Failed error={error} />}
+          <Download
+            licence={m.license}
+            model={m.label}
+            retry={Boolean(error)}
+            disabled={busy || (selected && !cs)}
+            onClick={() =>
+              selected
+                ? void ipc.startCleanup().catch(fail)
+                : void downloadCleanup(m)
+            }
+          />
+        </>
+      );
+    } else if (!selected) {
+      action = (
+        <button
+          type="button"
+          className="button small"
+          disabled={busy}
+          data-tip={
+            settings.cleanup
+              ? "Switches cleanup and the Delulu FM writer"
+              : "Keeps text cleanup off"
+          }
+          onClick={() => void update("cleanupModel", m.id)}
+        >
+          {settings.cleanup ? "Use" : "Select"}
+        </button>
+      );
+    }
+    return {
+      id: m.id,
+      name: m.label,
+      detail:
+        selected && (cs?.state === "missing" || cs?.state === "off")
+          ? `Selected · ${detail}`
+          : detail,
+      tip: "Google Gemma 4 · QAT q4_0",
+      usedBy: "Dictate · Delulu FM",
+      licence: { name: m.license, credit: `${m.label} by Google`, url: m.url },
+      bytes: m.bytes,
+      present: m.downloaded,
+      action,
+    };
+  });
 
   // Voice: Supertonic 3; its licence is accepted before the download.
   const vs = voice.status;
@@ -402,7 +463,7 @@ export function Models({ state }: { state: AppState }) {
 
   const groups: Group[] = [
     { name: "Speech", rows: speechRows },
-    { name: "Cleanup", rows: [cleanupRow] },
+    { name: "Cleanup", rows: cleanupRows },
     { name: "Voice", rows: [voiceRow] },
     { name: "Music", extra: musicExtra, rows: musicRows },
   ];
@@ -443,6 +504,9 @@ export function Models({ state }: { state: AppState }) {
                 <tr key={r.id}>
                   <th scope="row" className="models-name">
                     <span data-tip={r.tip}>{r.name}</span>
+                    {r.detail && (
+                      <span className="models-detail">{r.detail}</span>
+                    )}
                   </th>
                   <td className="muted">{r.usedBy}</td>
                   <td>
@@ -547,11 +611,13 @@ function Failed({ error }: { error: string }) {
 /** Download; the licence's short name is the tag in the same row, and in the button's name. */
 function Download({
   licence,
+  model,
   retry,
   disabled,
   onClick,
 }: {
   licence: string;
+  model?: string;
   retry?: boolean;
   disabled?: boolean;
   onClick: () => void;
@@ -561,7 +627,7 @@ function Download({
       type="button"
       className="button primary small"
       data-tip={`${licence} licence · works offline after the download`}
-      aria-label={`${retry ? "Retry download" : "Download"} (${licence} licence)`}
+      aria-label={`${retry ? "Retry download" : "Download"}${model ? ` ${model}` : ""} (${licence} licence)`}
       disabled={disabled}
       onClick={onClick}
     >

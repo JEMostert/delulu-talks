@@ -2,11 +2,11 @@ import { ModelControl } from "./components/ModelControl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as ipc from "./ipc";
 import { insertMessage, meterLevel, settingsPatch } from "./helpers";
+import { useCleanupModels } from "./useCleanupModels";
+import { gigabytes } from "./useMusicModels";
 import { useRadio } from "./useRadio";
 export type Page =
   "Dictate" | "Vocabulary" | "Delulu FM" | "Voice" | "Models" | "Settings";
-/** The newest transcripts Dictate loads; search reaches older ones. */
-export const HISTORY_LIMIT = 1000;
 export const errorText = (error: unknown) => String(error);
 export function useAppState() {
   const [status, setStatus] = useState<ipc.Status>();
@@ -15,7 +15,6 @@ export function useAppState() {
   const [microphones, setMicrophones] = useState<ipc.InputDevice[]>([]);
   const [languages, setLanguages] = useState<ipc.Language[]>([]);
   const [models, setModels] = useState<ipc.ModelStatus[]>([]);
-  const [history, setHistory] = useState<ipc.HistoryEntry[]>([]);
   const [page, setPage] = useState<Page>("Dictate");
   const [query, setQuery] = useState("");
   /** Opens a page with a fresh search. */
@@ -28,9 +27,13 @@ export function useAppState() {
   const [progress, setProgress] = useState<ipc.ModelDownload>();
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
+  const cleanupModels = useCleanupModels(
+    page === "Models",
+    cleanupStatus,
+    setNotice,
+  );
   const [recovery, setRecovery] = useState<ipc.TranscriptEvent>();
   const [permission, setPermission] = useState<ipc.InsertStatus>();
-  const [confirmClear, setConfirmClear] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const hasSettings = useRef(false);
   hasSettings.current = settings != null;
@@ -51,14 +54,7 @@ export function useAppState() {
         .catch((e) => setNotice(errorText(e))),
     [],
   );
-  const refreshHistory = useCallback(
-    () =>
-      ipc
-        .getHistory(query || null, HISTORY_LIMIT)
-        .then(setHistory)
-        .catch((e) => setNotice(errorText(e))),
-    [query],
-  );
+  const refreshHistory = useCallback(() => setHistoryVersion((v) => v + 1), []);
   useEffect(() => {
     let active = true;
     const unlisteners: (() => void)[] = [];
@@ -107,7 +103,7 @@ export function useAppState() {
               setModels(available);
               // The "not running" notice is out of date, and History is there now.
               setNotice("");
-              setHistoryVersion((v) => v + 1);
+              refreshHistory();
             })
             .catch(() => {});
         }
@@ -118,7 +114,7 @@ export function useAppState() {
       ipc.onTranscript((value) => {
         setRecovery(value);
         setNotice(insertMessage(value.insert));
-        setHistoryVersion((v) => v + 1);
+        refreshHistory();
       }),
     );
     subscribe(
@@ -134,24 +130,7 @@ export function useAppState() {
       active = false;
       unlisteners.forEach((fn) => fn());
     };
-  }, [refreshModels]);
-  // Only Dictate shows history; it loads again whenever you come back.
-  const historyShown = page === "Dictate";
-  useEffect(() => {
-    if (!historyShown) return;
-    let active = true;
-    ipc
-      .getHistory(query || null, HISTORY_LIMIT)
-      .then((entries) => {
-        if (active) setHistory(entries);
-      })
-      .catch((e) => {
-        if (active) setNotice(errorText(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [query, historyShown, historyVersion]);
+  }, [refreshModels, refreshHistory]);
   useEffect(() => {
     if (page === "Dictate" || step === 0) void refreshMicrophones();
   }, [page, step, refreshMicrophones]);
@@ -174,11 +153,14 @@ export function useAppState() {
     if (
       settings?.firstRunDone &&
       !settings.cleanupModelOk &&
+      !cleanupStatus?.error &&
       cleanupStatus?.state === "missing" &&
       !localStorage.getItem("cleanup-notice")
     ) {
       localStorage.setItem("cleanup-notice", "1");
-      setNotice("New: text cleanup. Download it (5.2 GB) at Clean up text.");
+      setNotice(
+        `Download text cleanup (${gigabytes(cleanupStatus.totalBytes)}) at Clean up text.`,
+      );
     }
   }, [settings, cleanupStatus]);
   async function update<K extends keyof ipc.Settings>(
@@ -227,15 +209,15 @@ export function useAppState() {
       setNotice(errorText(e));
     }
   }
-  async function copy(text: string) {
+  const copy = useCallback(async (text: string) => {
     try {
       await ipc.copyText(text);
       setNotice("Copied to clipboard");
     } catch (e) {
       setNotice(`Could not copy: ${errorText(e)}`);
     }
-  }
-  async function insert(entry: ipc.HistoryEntry, raw = false) {
+  }, []);
+  const insert = useCallback(async (entry: ipc.HistoryEntry, raw = false) => {
     // The recovery card shows the text that was meant to go in.
     const shown =
       raw && entry.raw != null ? { ...entry, text: entry.raw } : entry;
@@ -250,7 +232,7 @@ export function useAppState() {
       });
       setNotice(`Could not insert: ${errorText(e)}`);
     }
-  }
+  }, []);
   const selectedModel = models.find((m) => m.id === settings?.model);
   // A model this version no longer runs was selected: settings now name its
   // replacement. Say so once and download it, so dictation works again.
@@ -297,12 +279,13 @@ export function useAppState() {
   return {
     status,
     cleanupStatus,
+    cleanupModels,
     setStatus,
     settings,
     microphones,
     languages,
     models,
-    history,
+    historyVersion,
     page,
     navigate,
     query,
@@ -316,8 +299,6 @@ export function useAppState() {
     setRecovery,
     permission,
     setPermission,
-    confirmClear,
-    setConfirmClear,
     refreshHistory,
     update,
     copy,

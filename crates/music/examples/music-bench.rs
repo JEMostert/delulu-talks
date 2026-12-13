@@ -1,4 +1,4 @@
-//! Times one language-model decode step by part: `bench <model>`.
+//! Times one language-model decode step by part: `music-bench <model>`.
 use delulu_music::checkpoint::Checkpoint;
 use delulu_music::ggml::Device;
 use delulu_music::qwen::{Cache, Lm};

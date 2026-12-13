@@ -1,4 +1,5 @@
 import * as ipc from "../ipc";
+import { gigabytes } from "../useMusicModels";
 import { Keys, Select } from "../components/Controls";
 import { Icon } from "../components/Icon";
 import { errorText, type AppState } from "../state";
@@ -114,10 +115,15 @@ export function ModelStep({ state }: Props) {
         Speech recognition runs on this computer, so it needs a model. Pick an
         engine; you can switch on the Dictate page later.
       </p>
-      <p className="muted">
-        Text cleanup (5.2 GB) downloads in the background afterwards. You can
-        turn it off on the Dictate page.
-      </p>
+      {state.settings?.cleanup && !state.settings.firstRunDone && (
+        <p className="muted">
+          Text cleanup
+          {state.cleanupStatus &&
+            ` (${gigabytes(state.cleanupStatus.totalBytes)})`}{" "}
+          downloads in the background after setup. Choose a model in Models or
+          turn cleanup off on Dictate.
+        </p>
+      )}
       <div className="field">
         <span className="field-label">Speech engine</span>
         {state.modelControl}

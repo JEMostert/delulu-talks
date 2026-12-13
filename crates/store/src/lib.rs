@@ -68,6 +68,8 @@ pub struct Settings {
     pub overlay: bool,
     /// Clean up transcripts with the local language model.
     pub cleanup: bool,
+    /// The model shared by cleanup and Delulu FM, independent of the toggle.
+    pub cleanup_model: String,
     /// Smart context management: carry what recent dictations were about to the next
     /// one, so Whisper gets names right. Memory only; forgotten on restart.
     pub smart_context: bool,
@@ -93,6 +95,7 @@ impl Default for Settings {
             theme: Theme::default(),
             overlay: true,
             cleanup: true,
+            cleanup_model: delulu_models::GEMMA_4_E4B.id.into(),
             smart_context: true,
             cleanup_model_ok: false,
             radio: false,
@@ -107,8 +110,22 @@ fn default_allowed_languages() -> Vec<String> {
 }
 
 impl Settings {
+    /// Settings are normalized on open and checked on save.
+    pub fn cleanup_model(&self) -> &'static delulu_models::Model {
+        delulu_models::cleanup_model(&self.cleanup_model).unwrap_or(&delulu_models::GEMMA_4_E4B)
+    }
+
+    /// Download permission applies only to the model the user agreed to.
+    pub fn inherit_cleanup_consent(&mut self, old: &Settings) {
+        self.cleanup_model_ok = old.cleanup_model_ok && self.cleanup_model == old.cleanup_model;
+    }
+
     /// An empty allowed set (hand-edited or from an old bug) means the default.
     fn normalized(mut self) -> Self {
+        if delulu_models::cleanup_model(&self.cleanup_model).is_none() {
+            self.cleanup_model_ok = false;
+        }
+        self.cleanup_model = self.cleanup_model().id.into();
         if self.allowed_languages.is_empty() {
             self.allowed_languages = default_allowed_languages();
         }
@@ -142,6 +159,12 @@ pub struct HistoryEntry {
     /// What cleanup thought the dictation was about, like "programming".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct HistoryPage {
+    pub total: u32,
+    pub entries: Vec<HistoryEntry>,
 }
 
 pub struct NewEntry {
@@ -404,6 +427,9 @@ impl Store {
     /// Writes to disk first; the in-memory copy only changes on success. A shorter
     /// history retention prunes right away.
     pub fn save_settings(&self, s: &Settings) -> Result<(), StoreError> {
+        if s.cleanup_model != s.cleanup_model().id {
+            return Err(StoreError::Invalid("Unknown cleanup model.".into()));
+        }
         if s.allowed_languages.is_empty() {
             return Err(StoreError::Invalid(
                 "Keep at least one language for automatic detection.".into(),
@@ -490,6 +516,25 @@ impl Store {
         db::search(db, query, limit).unwrap_or_else(|e| {
             log::warn!("history: {e}");
             Vec::new()
+        })
+    }
+
+    /// Matching count and a bounded page in newest-first order. The inclusive
+    /// start is a Unix timestamp in milliseconds supplied by the local UI.
+    pub fn history_page(
+        &self,
+        query: Option<&str>,
+        since: Option<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> HistoryPage {
+        let data = self.lock();
+        let Ok(db) = data.db() else {
+            return HistoryPage::default();
+        };
+        db::history_page(db, query, since, offset, limit.min(1000) as usize).unwrap_or_else(|_| {
+            log::warn!("history: could not read page");
+            HistoryPage::default()
         })
     }
 
@@ -768,6 +813,7 @@ mod tests {
             theme: Theme::Dark,
             overlay: false,
             cleanup: false,
+            cleanup_model: delulu_models::GEMMA_4_E2B.id.into(),
             smart_context: false,
             cleanup_model_ok: true,
             radio: true,
@@ -777,6 +823,34 @@ mod tests {
         drop(store);
 
         assert_eq!(open(&t).settings(), custom);
+    }
+
+    #[test]
+    fn cleanup_consent_belongs_to_one_valid_model() {
+        let old = Settings {
+            cleanup_model_ok: true,
+            ..Settings::default()
+        };
+        let mut new = Settings {
+            cleanup_model: delulu_models::GEMMA_4_E2B.id.into(),
+            ..old.clone()
+        };
+        new.inherit_cleanup_consent(&old);
+        assert!(!new.cleanup_model_ok);
+        let t = TempDir::new();
+        let store = open(&t);
+        new.cleanup_model = "small".into();
+        assert!(store.save_settings(&new).is_err());
+        assert_eq!(store.settings(), Settings::default());
+        let invalid = Settings {
+            theme: Theme::Dark,
+            cleanup_model_ok: true,
+            ..new
+        }
+        .normalized();
+        assert_eq!(invalid.theme, Theme::Dark);
+        assert_eq!(invalid.cleanup_model, delulu_models::GEMMA_4_E4B.id);
+        assert!(!invalid.cleanup_model_ok);
     }
 
     #[test]
@@ -1464,6 +1538,59 @@ mod tests {
             .into_iter()
             .map(|e| e.text)
             .collect()
+    }
+
+    #[test]
+    fn history_pages_filter_before_counting_and_paging() {
+        let t = TempDir::new();
+        let store = open(&t);
+        let conn = db::open(&t.data().join(db::DB_FILE)).unwrap();
+        for (created_at, text) in [
+            (99, "café É old"),
+            (100, "café É first"),
+            (100, "café é second"),
+            (101, "cafe e plain"),
+            (102, "É alone"),
+        ] {
+            let mut e = open_entry(text);
+            e.created_at = created_at;
+            e.raw = Some("private words".into());
+            db::insert_entry(&conn, &e).unwrap();
+        }
+        let page = |offset| store.history_page(Some("cafe É"), Some(100), offset, 1);
+        assert_eq!(page(0).total, 2);
+        assert_eq!(page(0).entries[0].text, "café é second");
+        assert_eq!(page(1).entries[0].text, "café É first");
+        assert!(page(2).entries.is_empty());
+        assert_eq!(page(u32::MAX).total, 2);
+        assert_eq!(store.history_page(Some("É"), None, 1, 2).entries.len(), 2);
+        assert_eq!(store.history_page(Some("é"), None, 0, 0).total, 4);
+        assert_eq!(store.history_page(Some("private"), None, 0, 10).total, 0);
+        assert_eq!(store.history_page(Some("  "), None, 0, 1).total, 5);
+    }
+
+    #[test]
+    fn history_page_caps_requests_and_only_decodes_the_selected_rows() {
+        let t = TempDir::new();
+        let store = open(&t);
+        let mut conn = db::open(&t.data().join(db::DB_FILE)).unwrap();
+        let tx = conn.transaction().unwrap();
+        for i in 0..1001 {
+            let mut e = open_entry("hello");
+            e.created_at = i;
+            db::insert_entry(&tx, &e).unwrap();
+        }
+        // A non-text value would fail to decode if the oldest transcript
+        // were fetched just to count it.
+        tx.execute("UPDATE history SET raw = x'ff' WHERE created_at = 0", [])
+            .unwrap();
+        tx.commit().unwrap();
+        for query in [None, Some("he"), Some("hello he")] {
+            let page = store.history_page(query, None, 0, u32::MAX);
+            assert_eq!(page.total, 1001);
+            assert_eq!(page.entries.len(), 1000);
+            assert_eq!(page.entries.last().unwrap().created_at, 1);
+        }
     }
 
     #[test]

@@ -4,10 +4,13 @@
 //! Removal is real: `secure_delete` zeroes freed content, a removal merges the
 //! full-text index so no segment keeps the old tokens, and a `TRUNCATE` checkpoint
 //! empties the write-ahead log, so a deleted transcript is gone from the file bytes.
-use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row, Transaction};
+use rusqlite::{
+    functions::FunctionFlags, params, params_from_iter, types::Value, Connection, ErrorCode,
+    OptionalExtension, Row, Transaction,
+};
 use std::{fs, path::Path, time::Duration};
 
-use crate::{HistoryEntry, Shelf, StoreError, Vocabulary};
+use crate::{HistoryEntry, HistoryPage, Shelf, StoreError, Vocabulary};
 
 pub(crate) const DB_FILE: &str = "delulu.db";
 
@@ -109,6 +112,24 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenError> {
     // fsynced append to history.jsonl did.
     conn.execute_batch(
         "PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
+    )
+    .map_err(open_error)?;
+    // SQLite's built-in lower() is ASCII-only. Keep the original Unicode
+    // substring semantics for words too short for the trigram index.
+    conn.create_scalar_function(
+        "history_contains",
+        2,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            let text = ctx.get_raw(0).as_str()?.to_lowercase();
+            Ok(ctx
+                .get_raw(1)
+                .as_str()?
+                .split_whitespace()
+                .all(|word| text.contains(word)))
+        },
     )
     .map_err(open_error)?;
     // Reads the schema, so a damaged one shows now rather than at the first save.
@@ -237,49 +258,75 @@ pub(crate) fn search(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Vec<HistoryEntry>, StoreError> {
+    Ok(history_page(conn, query, None, 0, limit)?.entries)
+}
+
+/// Both statements see the same snapshot. Only the matching page's text and
+/// raw transcript leave SQLite, even when a short search requires a scan.
+pub(crate) fn history_page(
+    conn: &Connection,
+    query: Option<&str>,
+    since: Option<i64>,
+    offset: u32,
+    limit: usize,
+) -> Result<HistoryPage, StoreError> {
     let (indexed, short) = search_words(query.unwrap_or(""));
-    // Short words filter afterwards, so the limit can only apply in SQL without them.
-    let sql_limit = if short.is_empty() {
-        i64::try_from(limit).unwrap_or(i64::MAX)
-    } else {
-        -1
-    };
-    let order = "ORDER BY created_at DESC, seq DESC LIMIT ?";
-    let rows = if indexed.is_empty() {
-        let mut statement = conn
-            .prepare_cached(&format!("SELECT {ENTRY_COLUMNS} FROM history {order}"))
-            .map_err(sql_error)?;
-        let rows = statement
-            .query_map([sql_limit], entry_from_row)
-            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>);
-        rows.map_err(sql_error)?
-    } else {
-        let mut statement = conn
-            .prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS} FROM history WHERE seq IN \
-                 (SELECT rowid FROM history_fts WHERE history_fts MATCH ?) {order}"
-            ))
-            .map_err(sql_error)?;
-        let rows = statement
-            .query_map(
-                params![match_expression(&indexed), sql_limit],
-                entry_from_row,
-            )
-            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>);
-        rows.map_err(sql_error)?
-    };
-    if short.is_empty() {
-        return Ok(rows);
+    let mut clauses = Vec::new();
+    let mut args = Vec::<Value>::new();
+    if let Some(start) = since {
+        clauses.push("created_at >= ?");
+        args.push(start.into());
     }
-    let short: Vec<String> = short.iter().map(|w| w.to_lowercase()).collect();
-    Ok(rows
-        .into_iter()
-        .filter(|entry| {
-            let text = entry.text.to_lowercase();
-            short.iter().all(|word| text.contains(word.as_str()))
-        })
-        .take(limit)
-        .collect())
+    let source = if indexed.is_empty() {
+        "history"
+    } else {
+        clauses.push("history_fts MATCH ?");
+        args.push(match_expression(&indexed).into());
+        "history JOIN history_fts ON history_fts.rowid = history.seq"
+    };
+    if !short.is_empty() {
+        clauses.push("history_contains(history.text, ?)");
+        args.push(short.join(" ").to_lowercase().into());
+    }
+    let filter = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    let tx = conn.unchecked_transaction().map_err(sql_error)?;
+    let total: i64 = tx
+        .query_row(
+            &format!("SELECT count(*) FROM {source}{filter}"),
+            params_from_iter(&args),
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let total = u32::try_from(total).unwrap_or(u32::MAX);
+    let entries = if offset >= total || limit == 0 {
+        Vec::new()
+    } else {
+        // For FTS results the time order may need a temporary sort. Sort
+        // just keys, so that even a large offset never spools private text.
+        let order = "ORDER BY created_at DESC, seq DESC";
+        let sql = if indexed.is_empty() {
+            format!("SELECT {ENTRY_COLUMNS} FROM history{filter} {order} LIMIT ? OFFSET ?")
+        } else {
+            format!(
+                "SELECT {ENTRY_COLUMNS} FROM history WHERE seq IN \
+                 (SELECT seq FROM {source}{filter} {order} LIMIT ? OFFSET ?) {order}"
+            )
+        };
+        args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+        args.push(offset.into());
+        let mut statement = tx.prepare_cached(&sql).map_err(sql_error)?;
+        let rows = statement
+            .query_map(params_from_iter(&args), entry_from_row)
+            .map_err(sql_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?
+    };
+    tx.commit().map_err(sql_error)?;
+    Ok(HistoryPage { total, entries })
 }
 
 /// Merges the full-text index so no old segment still holds the removed tokens,

@@ -341,6 +341,9 @@ pub struct Job {
     pub step_started_at: i64,
     #[serde(default)]
     pub writer_ms: u64,
+    /// Older drafts were always written by E4B.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_model: Option<String>,
     /// What this song was drawn to be; None for breaks and jobs from before the mix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draw: Option<Draw>,

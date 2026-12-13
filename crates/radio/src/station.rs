@@ -38,8 +38,13 @@ const CONVERT_DELAY: Duration = Duration::from_secs(20);
 /// What production needs from the app. Implemented by Delulu with the cleanup
 /// helper, the native music helper and `delulu speak`; by fakes in tests.
 pub trait Backend: Send + Sync {
-    /// Continue a rendered Gemma prompt. `Err(Busy)` when dictation holds the model.
-    fn write(&self, prompt: String, max_tokens: u32, seed: u32) -> Result<String, RadioError>;
+    /// Return the continuation and the writer model label. `Err(Busy)` when dictation holds the model.
+    fn write(
+        &self,
+        prompt: String,
+        max_tokens: u32,
+        seed: u32,
+    ) -> Result<(String, &'static str), RadioError>;
     /// False while dictation is active: a new GPU step must not start.
     fn may_start(&self) -> bool;
     fn voice_ready(&self) -> bool;
@@ -918,6 +923,7 @@ impl Station {
             started_at: now_ms(),
             step_started_at: now_ms(),
             writer_ms: 0,
+            writer_model: None,
             draw,
         }
     }
@@ -1021,7 +1027,7 @@ impl Station {
         };
         let started = Instant::now();
         let seed32 = (job.seed ^ (job.seed >> 32)) as u32;
-        let draft = match job.kind {
+        let (draft, writer_model) = match job.kind {
             Kind::Song => {
                 let direction = job
                     .draw
@@ -1036,8 +1042,8 @@ impl Station {
                     &recent,
                     job.seed,
                 );
-                let reply = backend.write(prompt, tokens, seed32)?;
-                writer::parse_song(&reply, &direction, instrumental)?
+                let (reply, model) = backend.write(prompt, tokens, seed32)?;
+                (writer::parse_song(&reply, &direction, instrumental)?, model)
             }
             Kind::Break => {
                 let Some(last) = last else {
@@ -1053,14 +1059,15 @@ impl Station {
                     .or_else(|| mix.enabled_moods().first().cloned())
                     .unwrap_or_else(|| "warm".into());
                 let (prompt, tokens) = writer::break_prompt(&last, &mood, lang);
-                let reply = backend.write(prompt, tokens, seed32)?;
-                writer::parse_break(&reply, &last)?
+                let (reply, model) = backend.write(prompt, tokens, seed32)?;
+                (writer::parse_break(&reply, &last)?, model)
             }
         };
         let ms = started.elapsed().as_millis() as u64;
         self.update_job(|j| {
             j.draft = Some(draft);
             j.writer_ms = ms;
+            j.writer_model = Some(writer_model.into());
             j.step_started_at = now_ms();
         });
         backend.changed();
@@ -1133,7 +1140,12 @@ impl Station {
         // complete files.
         let temp = self.job_dir(job).join(&file);
         let loudness = write_opus(audio, content(job.kind), &temp, &|_| true)?;
-        provenance.insert("writer".into(), "Gemma 4 E4B".into());
+        provenance.insert(
+            "writer".into(),
+            job.writer_model
+                .clone()
+                .unwrap_or_else(|| "Gemma 4 E4B".into()),
+        );
         provenance.insert("seed".into(), job.seed.to_string());
         if let Some(draw) = &job.draw {
             provenance.insert("targetSeconds".into(), draw.seconds.to_string());
@@ -1217,6 +1229,7 @@ impl Station {
                 j.attempt = 1;
                 j.seed = j.seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                 j.draft = None;
+                j.writer_model = None;
                 j.step_started_at = now_ms();
             }
         } else {

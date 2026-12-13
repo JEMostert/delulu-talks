@@ -5,7 +5,7 @@
 //! speech engine drops the sentence when it is in another language than the new clip
 //! (see `delulu_stt::Prompt`). The context lives in memory only: it is empty after a
 //! restart, and it expires after a quiet spell or when cleared from the tray.
-use delulu_store::Vocabulary;
+use delulu_store::{Settings, Vocabulary};
 use delulu_stt::Prompt;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -37,6 +37,38 @@ impl Context {
 
     pub fn topic(&self) -> Option<String> {
         self.lock().topic.clone()
+    }
+
+    /// Parakeet can use the enabled shelves on the very first clip. It never
+    /// sees the last sentence or needs a topic from cleanup.
+    pub fn speech_prompt(
+        &self,
+        settings: &Settings,
+        vocabulary: impl FnOnce() -> Vocabulary,
+    ) -> Option<Prompt> {
+        if delulu_stt::model_info(&settings.model)
+            .is_some_and(|m| m.engine == delulu_stt::EngineKind::Parakeet)
+        {
+            // Use the same bounded list the vocabulary UI counts as in use.
+            // Deduplicate *inside* the cap. active_terms() compares all pairs
+            // across up to 6,400 terms, even though only the first 100 fit.
+            let enabled: Vec<_> = vocabulary()
+                .shelves
+                .into_iter()
+                .filter(|s| s.enabled)
+                .flat_map(|s| s.terms)
+                .collect();
+            let vocabulary = delulu_cleanup::vocabulary_terms(&enabled);
+            return (!vocabulary.is_empty()).then_some(Prompt {
+                vocabulary,
+                ..Prompt::default()
+            });
+        }
+        if settings.smart_context {
+            self.whisper_prompt(&vocabulary())
+        } else {
+            None
+        }
     }
 
     /// The Whisper prompt for the next dictation, or None without a live context.
@@ -141,6 +173,7 @@ pub fn whisper_prompt(
         }
     }
     let prompt = Prompt {
+        vocabulary: vec![],
         terms: (!terms.is_empty()).then(|| format!("{}.", terms.join(", "))),
         sentence: sentence
             .map(|s| tail(s.trim(), MAX_SENTENCE_CHARS).to_string())
@@ -187,6 +220,55 @@ mod tests {
     }
 
     #[test]
+    fn parakeet_uses_enabled_phrases_independently_of_context_and_cleanup() {
+        let context = Context::default();
+        let mut settings = Settings {
+            model: delulu_models::PARAKEET_ULTRA.id.into(),
+            smart_context: false,
+            cleanup: false,
+            ..Settings::default()
+        };
+        let expected = Some(Prompt {
+            vocabulary: ["T3 Code", "Tauri", "Valorant", "GG"]
+                .map(String::from)
+                .into(),
+            ..Prompt::default()
+        });
+        assert_eq!(context.speech_prompt(&settings, vocabulary), expected);
+        settings.smart_context = true;
+        context.remember(Some("gaming".into()), "This stays out of Parakeet.");
+        assert_eq!(context.speech_prompt(&settings, vocabulary), expected);
+        assert_eq!(context.speech_prompt(&settings, Vocabulary::default), None);
+
+        settings.model = delulu_stt::DEFAULT_MODEL.into();
+        assert_eq!(
+            context.speech_prompt(&settings, vocabulary),
+            prompt(Some("Valorant, GG."), Some("This stays out of Parakeet."))
+        );
+        settings.smart_context = false;
+        assert_eq!(context.speech_prompt(&settings, vocabulary), None);
+    }
+
+    #[test]
+    fn parakeet_caps_and_deduplicates_before_sending_to_the_worker() {
+        let settings = Settings {
+            model: delulu_models::PARAKEET_ULTRA.id.into(),
+            ..Settings::default()
+        };
+        let mut v = vocabulary();
+        v.shelves[1].terms.insert(0, "TAURI".into());
+        v.shelves[1]
+            .terms
+            .extend((0..200).map(|i| format!("name{i}")));
+        let hints = Context::default().speech_prompt(&settings, || v).unwrap();
+        assert_eq!(hints.vocabulary.len(), delulu_cleanup::MAX_VOCAB_TERMS);
+        assert_eq!(
+            hints.vocabulary[..4],
+            ["T3 Code", "Tauri", "Valorant", "GG"]
+        );
+    }
+
+    #[test]
     fn topics_find_their_shelf() {
         assert!(topic_matches("programming", "Programming"));
         assert!(topic_matches("software development", "Programming"));
@@ -199,6 +281,7 @@ mod tests {
 
     fn prompt(terms: Option<&str>, sentence: Option<&str>) -> Option<Prompt> {
         Some(Prompt {
+            vocabulary: vec![],
             terms: terms.map(String::from),
             sentence: sentence.map(String::from),
         })

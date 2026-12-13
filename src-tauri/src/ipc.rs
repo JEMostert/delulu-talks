@@ -33,7 +33,7 @@ pub(crate) fn settings_diff(old: &Settings, new: &Settings) -> SettingsDiff {
     SettingsDiff {
         model: old.model != new.model,
         autostart: old.start_at_login != new.start_at_login,
-        cleanup: old.cleanup != new.cleanup,
+        cleanup: old.cleanup != new.cleanup || old.cleanup_model != new.cleanup_model,
         radio: old.radio != new.radio,
     }
 }
@@ -108,9 +108,11 @@ pub(crate) fn set_settings(
 ) -> Result<SettingsView, String> {
     let old = s.store.settings();
     // Internal flag: the app owns it, so a stale UI copy can't reset it.
-    settings.cleanup_model_ok = old.cleanup_model_ok;
+    settings.inherit_cleanup_consent(&old);
     let diff = settings_diff(&old, &settings);
-    if diff.model && model_change_blocked(&status_value(&s).phase) {
+    if (diff.model || old.cleanup_model != settings.cleanup_model)
+        && model_change_blocked(&status_value(&s).phase)
+    {
         return Err("Wait for dictation or model loading to finish".into());
     }
     s.store
@@ -129,6 +131,7 @@ pub(crate) fn set_settings(
     }
     if diff.cleanup {
         cleanup::sync(&app);
+        radio::models_changed(&app);
     }
     if !settings.smart_context {
         context::clear(&app);
@@ -265,6 +268,26 @@ pub(crate) fn get_history(
     s.store.history(query.as_deref(), limit)
 }
 #[tauri::command]
+pub(crate) async fn get_history_page(
+    s: State<'_, Shell>,
+    query: Option<String>,
+    since: Option<i64>,
+    offset: u32,
+    limit: u32,
+) -> Result<delulu_store::HistoryPage, String> {
+    let store = s.store.clone();
+    let limit = if limit == 0 {
+        delulu_daemon::server::HISTORY_PAGE
+    } else {
+        limit
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        store.history_page(query.as_deref(), since, offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
 pub(crate) fn delete_history(s: State<'_, Shell>, id: String) -> Result<(), String> {
     s.store.delete_history(&id).map_err(|e| e.to_string())
 }
@@ -307,11 +330,12 @@ pub(crate) async fn reinsert(app: tauri::AppHandle, id: String, raw: Option<bool
 #[tauri::command]
 pub(crate) fn finish_first_run(app: tauri::AppHandle, s: State<'_, Shell>) -> Result<(), String> {
     let mut state = s.store.state();
+    let first_setup = !state.first_run_done;
     state.first_run_done = true;
     s.store.save_state(&state).map_err(|e| e.to_string())?;
     // The first-run Model step disclosed the cleanup download.
     let mut settings = s.store.settings();
-    settings.cleanup_model_ok = true;
+    settings.cleanup_model_ok |= first_setup && settings.cleanup;
     s.store
         .save_settings(&settings)
         .map_err(|e| e.to_string())?;

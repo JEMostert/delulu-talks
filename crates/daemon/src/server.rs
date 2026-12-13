@@ -339,9 +339,11 @@ impl Shared {
         };
         // Demo mode: the snapshot's page is all there is.
         let query = params.query.as_deref().map(str::to_lowercase);
+        let since = params.since.unwrap_or_default().max(0) as u64;
         let matching: Vec<&HistoryEntry> = page
             .entries
             .iter()
+            .filter(|e| e.created_at >= since)
             .filter(|e| {
                 query
                     .as_deref()

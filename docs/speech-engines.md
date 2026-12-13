@@ -3,7 +3,7 @@
 Delulu Talks offers two speech engines on the **Dictate** page:
 
 - **Whisper** (large-v3-turbo, the default) follows your language setting and reads your vocabulary and the end of your last dictation as a prompt, so names you add are spelled your way.
-- **Parakeet Ultra** is three to five times faster and, in a bake-off on public recordings, made fewer errors on spontaneous Dutch (7.3 % against 11.5 % word error rate) and English (5.1 % against 7.3 %), on short clips and on recordings over 30 seconds. It takes no vocabulary, so names rely on cleanup, and it hears the language itself.
+- **Parakeet Ultra** is three to five times faster and, in a bake-off on public recordings, made fewer errors on spontaneous Dutch (7.3 % against 11.5 % word error rate) and English (5.1 % against 7.3 %), on short clips and on recordings over 30 seconds. It detects the language itself. Enabled shelves give it [phrase hints](../crates/transcribe/README.md) for up to 100 terms within 1,500 characters, even with cleanup and smart context off.
 
 Public recordings cannot tell which suits your microphone, room, accent and names. The ten-minute script below can. It is the one the bake-off proposed (spike E1, November 2026).
 
@@ -23,7 +23,7 @@ Use the microphone you dictate with, in your normal room. For each item, write d
 
 1. On the **Dictate** page, pick **Whisper** and dictate the script into a text window. Cleanup can stay on: what gets typed is what matters.
 2. Pick **Parakeet** (download Parakeet Ultra if asked; the switch takes effect without a restart) and dictate the same script again.
-3. Open **History**. Each entry keeps the typed text and, with cleanup on, the raw transcript (the toggle on the entry). Entries do not show the engine, so the first round is Whisper's and the second Parakeet's. Compare item by item: words wrong or missing, names spelled right, anything typed for the non-speech items, the long items complete, and the switch test in the right language.
+3. Open **History**. Each entry keeps the typed text and, with cleanup on, the raw transcript (the toggle on the entry). Expand an entry to see the speech model, timings and word changes. Compare item by item: words wrong or missing, names spelled right, anything typed for the non-speech items, the long items complete, and the switch test in the right language.
 
 ## Compare the same recordings (more exact)
 
@@ -42,6 +42,8 @@ cargo run --release -p delulu-dictation --example bench -- parakeet-ultra-q8_0 *
 ```
 
 Each line shows the file, the language, the time from the end of the audio to the text, and the text. The engines run exactly as the app runs them, without your vocabulary prompt; `DELULU_ALLOWED=nl,en` (the default) is the language set Whisper chooses from.
+
+To compare Parakeet with and without phrase hints, repeat its command with `DELULU_PARAKEET_SHELF=/path/to/terms.txt` set. Use one term per line. For a repeatable comparison with timing percentiles, word error rates and silence checks, see the [local dictation benchmark](benchmarks/dictation/README.md).
 
 Keep the recordings private: they hold your voice and your work. Do not commit them.
 

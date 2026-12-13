@@ -1,5 +1,7 @@
 # Delulu Talks — plan
 
+> This plan records earlier design decisions. See the [README](../README.md) for current features and supported platforms.
+
 Delulu Talks is a local push-to-talk dictation app for Linux. Hold a hotkey,
 speak, let go: the text is typed into the app you are using, in whatever
 language you spoke (auto-detected; Dutch and English are the daily use).

@@ -15,6 +15,7 @@
         { "url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf" },
         { "url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf/*" },
         { "url": "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf" },
+        { "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf" },
         { "url": "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/*" },
         { "url": "https://huggingface.co/Supertone/supertonic-3" },
         { "url": "https://huggingface.co/Supertone/supertonic-3/*" },

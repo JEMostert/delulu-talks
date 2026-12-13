@@ -230,7 +230,7 @@ pub fn retired(id: &str) -> Option<&'static Retired> {
     RETIRED.iter().find(|r| r.id == id)
 }
 
-/// Gemma 4 E4B, the text cleanup model.
+/// Gemma 4 E4B, the default text cleanup model.
 pub static GEMMA_4_E4B: Model = Model {
     id: "gemma-4-e4b",
     role: Role::Cleanup,
@@ -247,6 +247,32 @@ pub static GEMMA_4_E4B: Model = Model {
     bytes: 5_154_941_280,
     terms: None,
 };
+
+/// Optional smaller text-only GGUF. The multimodal projector is not needed.
+pub static GEMMA_4_E2B: Model = Model {
+    id: "gemma-4-e2b",
+    role: Role::Cleanup,
+    engine: Engine::Llama,
+    label: "Gemma 4 E2B",
+    license: "Gemma",
+    path: "gemma-4-E2B_q4_0-it.gguf",
+    files: &[ModelFile {
+        file: "gemma-4-E2B_q4_0-it.gguf",
+        url: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
+        sha256: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+        bytes: 3_349_516_256,
+    }],
+    bytes: 3_349_516_256,
+    terms: None,
+};
+
+/// Older daemon snapshots used the full quantization name for E4B.
+pub fn cleanup_model(id: &str) -> Option<&'static Model> {
+    match id {
+        "gemma-4-e4b-it-qat-q4_0" => Some(&GEMMA_4_E4B),
+        _ => get(id).filter(|m| m.role == Role::Cleanup),
+    }
+}
 
 macro_rules! ace_step {
     ($file:literal) => {
@@ -534,11 +560,12 @@ pub static SUPERTONIC_3: Model = Model {
 };
 
 /// The registry. The first model of a role is its default.
-pub static MODELS: [&Model; 9] = [
+pub static MODELS: [&Model; 10] = [
     &WHISPER_TURBO,
     &WHISPER_SMALL,
     &PARAKEET_ULTRA,
     &GEMMA_4_E4B,
+    &GEMMA_4_E2B,
     &ACE_STEP_TURBO,
     &ACE_STEP_XL_TURBO,
     &ACE_STEP_LM_SMALL,

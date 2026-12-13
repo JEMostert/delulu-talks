@@ -228,7 +228,7 @@ pub enum JobPayload {
         /// Languages detection may pick from; empty = the engine's default set.
         #[serde(default)]
         languages: Vec<String>,
-        /// Context from earlier dictations, for engines that take a prompt.
+        /// Optional speech hints for this clip.
         #[serde(default)]
         prompt: Option<SttPrompt>,
         /// Send partial transcripts as chunks.
@@ -276,12 +276,15 @@ pub enum JobPayload {
     },
 }
 
-/// The two parts of a speech prompt, kept apart because the engine decides per clip
-/// language whether the sentence goes in (see `delulu_stt::Prompt`).
+/// Parakeet takes separate phrases. Whisper uses the topic terms and may add
+/// the previous sentence once it knows the clip's language.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttPrompt {
-    /// Vocabulary terms, already joined ("T3 Code, Tauri.").
+    /// Parakeet phrase boosting. Older clients omit it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vocabulary: Vec<String>,
+    /// Whisper topic terms, already joined ("T3 Code, Tauri.").
     #[serde(default)]
     pub terms: Option<String>,
     /// The end of the previous dictation's text.
@@ -396,6 +399,14 @@ pub struct AudioHeader {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn whisper_prompt_wire_format_stays_compatible() {
+        let old = json!({"terms": "T3 Code.", "sentence": "Fix it."});
+        let prompt: SttPrompt = serde_json::from_value(old.clone()).unwrap();
+        assert!(prompt.vocabulary.is_empty());
+        assert_eq!(serde_json::to_value(prompt).unwrap(), old);
+    }
 
     #[test]
     fn todays_llm_request_maps_onto_a_generate_job() {
