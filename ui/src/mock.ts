@@ -1446,7 +1446,7 @@ export async function invoke<T>(
           engine: "cohere",
           downloaded: downloaded.has(id),
           license: "Apache 2.0",
-          credit: `${label} by Cohere`,
+          credit: "Cohere Labs · GGUF conversion by handy-computer",
           licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
           replaces: null,
         })),

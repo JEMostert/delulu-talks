@@ -68,6 +68,8 @@ test("setup, Dictate and Models use the variants in the catalogue", () => {
     expect(models).toContain(
       `Download Cohere ${model.label} (Apache 2.0 licence)`,
     );
+    expect(models).toContain("For Dutch and mixed text");
+    expect(models).toContain("Compact · 14 languages");
     const single = renderSpeech(model, [...legacy, model]);
     for (const html of [single.setup, single.dictate]) {
       expect(html).not.toContain('id="model"');

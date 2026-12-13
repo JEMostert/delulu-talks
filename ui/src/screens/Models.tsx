@@ -33,6 +33,14 @@ type ModelRow = {
 };
 type Group = { name: string; extra?: ReactNode; rows: ModelRow[] };
 
+const speechDetails: Record<string, string> = {
+  "large-v3-turbo-q5_0": "Default · Smart context",
+  small: "Compact · Smart context",
+  "parakeet-ultra-q8_0": "Fast · Vocabulary hints",
+  "cohere-transcribe-2.0-nano-q8_0": "Compact · 14 languages",
+  "cohere-transcribe-2.0-q8_0": "For Dutch and mixed text",
+};
+
 const WHISPER_LICENCE = "https://github.com/openai/whisper/blob/main/LICENSE";
 const VOICE_BYTES = 401_291_751;
 /** Licence pages for models whose catalogue entry names none. */
@@ -153,6 +161,7 @@ export function Models({ state }: { state: AppState }) {
     return {
       id: m.id,
       name,
+      detail: speechDetails[m.id],
       tip: m.replaces ? `Replaces ${m.replaces}` : tip,
       usedBy: "Dictate",
       licence: {
