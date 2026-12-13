@@ -3,14 +3,16 @@ use cpal::{FromSample, SizedSample};
 use handy_cpal as cpal;
 use rubato::{FftFixedIn, Resampler};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     mpsc, Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const SAMPLE_RATE: u32 = 16_000;
 const MAX_SECONDS: usize = 300;
+const STOP_TAIL: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputDevice {
@@ -80,6 +82,8 @@ impl Recorder {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Levels run on the capture thread. Keep the handler short so it can also
+    /// handle stop and cancel commands, and don't call back into this recorder.
     pub fn start(
         &self,
         device_id: Option<&str>,
@@ -161,8 +165,7 @@ fn capture(
     ready: mpsc::SyncSender<Result<(), AudioError>>,
     active: &AtomicBool,
 ) -> Result<Clip, AudioError> {
-    let opened = open(requested, level);
-    let (stream, samples, failure, rate) = match opened {
+    let (stream, input) = match open(requested) {
         Ok(v) => v,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -174,42 +177,168 @@ fn capture(
         return Err(AudioError::Stream("capture failed to start".into()));
     }
     let _ = ready.send(Ok(()));
-    loop {
-        match receiver.recv_timeout(Duration::from_millis(20)) {
-            Ok(flush) => {
-                if flush && active.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(100));
-                }
-                break;
+    record(&input, &level, receiver, active, || drop(stream))
+}
+
+// The stream owns the only samples callback (FnMut). During recording only
+// that callback touches the raw samples. The control thread reads progress
+// and completed meter windows through atomics, even while stopping.
+struct Input {
+    rate: u32,
+    limit: usize,
+    window: usize,
+    samples: Mutex<Option<Samples>>,
+    frames: AtomicUsize,
+    levels: Box<[AtomicU32]>,
+    failure: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+struct Samples {
+    mono: Vec<f32>,
+    sum: f64,
+    count: usize,
+}
+
+impl Input {
+    fn new(rate: u32) -> Result<Self, AudioError> {
+        let limit = (rate as usize)
+            .checked_mul(MAX_SECONDS)
+            .filter(|&n| n > 0)
+            .ok_or_else(|| stream_error("invalid input sample rate"))?;
+        let window = (rate as usize / 20).max(1);
+        // Reserve address space for the five-minute limit without zeroing or
+        // copying the entire recording on the hotkey path.
+        let mut samples = Samples::default();
+        samples
+            .mono
+            .try_reserve_exact(limit)
+            .map_err(stream_error)?;
+        // Do any lazy platform mutex initialization before the first callback.
+        let samples = Mutex::new(Some(samples));
+        drop(samples.lock().map_err(stream_error)?);
+        Ok(Self {
+            rate,
+            limit,
+            window,
+            samples,
+            frames: AtomicUsize::new(0),
+            levels: (0..limit.div_ceil(window))
+                .map(|_| AtomicU32::new(0))
+                .collect(),
+            failure: Mutex::new(None),
+        })
+    }
+
+    fn push<T: SizedSample>(&self, data: &[T], channels: usize)
+    where
+        f32: FromSample<T>,
+    {
+        // Never wait. The only other lock acquisition is take() after stream
+        // teardown. A late backend callback must not restart a finished clip.
+        let Ok(mut slot) = self.samples.try_lock() else {
+            return;
+        };
+        let Some(samples) = slot.as_mut() else { return };
+        let remaining = self.limit - samples.mono.len();
+        for frame in data.chunks_exact(channels).take(remaining) {
+            let value = (frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / channels as f32)
+                .clamp(-1.0, 1.0);
+            samples.mono.push(value);
+            samples.sum += f64::from(value) * f64::from(value);
+            samples.count += 1;
+            let len = samples.mono.len();
+            // The very first frame lights up the meter immediately. Every
+            // subsequent entry covers a full 50 ms, across callback boundaries.
+            if len == 1 || samples.count == self.window {
+                let rms = (samples.sum / samples.count as f64).sqrt() as f32;
+                self.levels[(len - 1) / self.window]
+                    .store(rms.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+                samples.sum = 0.0;
+                samples.count = 0;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        self.frames.store(samples.mono.len(), Ordering::Release);
+    }
+
+    fn deliver(&self, next: &mut usize, level: &dyn Fn(f32)) -> bool {
+        // Each entry is written exactly once, before its frame count is published.
+        let frames = self.frames.load(Ordering::Acquire);
+        for entry in &self.levels[*next..frames.div_ceil(self.window)] {
+            level(f32::from_bits(entry.load(Ordering::Relaxed)));
+            *next += 1;
+        }
+        frames == self.limit
+    }
+
+    fn take(&self) -> Result<Vec<f32>, AudioError> {
+        let samples = self.samples.lock().map_err(stream_error)?.take();
+        samples.map(|s| s.mono).ok_or(AudioError::NotRecording)
+    }
+
+    fn error(&self, e: cpal::Error) {
+        if matches!(
+            e.kind(),
+            cpal::ErrorKind::Xrun
+                | cpal::ErrorKind::RealtimeDenied
+                | cpal::ErrorKind::DeviceChanged
+        ) {
+            log::debug!("audio input: {e}");
+            return;
+        }
+        if let Ok(mut failure) = self.failure.lock() {
+            *failure = Some(e.to_string());
+        }
+    }
+}
+
+fn record(
+    input: &Input,
+    level: &dyn Fn(f32),
+    receiver: mpsc::Receiver<bool>,
+    active: &AtomicBool,
+    close_stream: impl FnOnce(),
+) -> Result<Clip, AudioError> {
+    let mut next = 0;
+    let cancelled = loop {
+        match receiver.recv_timeout(POLL) {
+            Ok(true) => {
+                // Keep accepting device buffers containing the end of speech.
+                let end = Instant::now() + STOP_TAIL;
+                while Instant::now() < end {
+                    input.deliver(&mut next, level);
+                    thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
+                }
+                break false;
+            }
+            Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break true,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if samples.lock().map_err(stream_error)?.len() >= rate as usize * MAX_SECONDS
-                    || failure.lock().map_err(stream_error)?.is_some()
+                if input.deliver(&mut next, level)
+                    || input.failure.lock().map_err(stream_error)?.is_some()
                 {
-                    break;
+                    break false;
                 }
             }
         }
-    }
-    drop(stream);
+    };
+    close_stream();
+    // Synchronize with any in-flight writer before reading the last levels.
+    let samples = input.take()?;
     active.store(false, Ordering::Release);
-    if let Some(error) = failure.lock().map_err(stream_error)?.take() {
+    if cancelled {
+        return Err(AudioError::NotRecording);
+    }
+    input.deliver(&mut next, level);
+    if let Some(error) = input.failure.lock().map_err(stream_error)?.take() {
         return Err(AudioError::Stream(error));
     }
-    let input = std::mem::take(&mut *samples.lock().map_err(stream_error)?);
-    let samples = resample(&input, rate)?;
+    let samples = resample(&samples, input.rate)?;
     let rms = rms(&samples);
     let peak = samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
     Ok(Clip { samples, rms, peak })
 }
-type Opened = (
-    cpal::Stream,
-    Arc<Mutex<Vec<f32>>>,
-    Arc<Mutex<Option<String>>>,
-    u32,
-);
-fn open(requested: Option<&str>, level: Box<dyn Fn(f32) + Send>) -> Result<Opened, AudioError> {
+
+fn open(requested: Option<&str>) -> Result<(cpal::Stream, Arc<Input>), AudioError> {
     let host = host()?;
     let device = match requested {
         Some(wanted) => host
@@ -233,65 +362,16 @@ fn open(requested: Option<&str>, level: Box<dyn Fn(f32) + Send>) -> Result<Opene
         sample_rate: rate,
         buffer_size: cpal::BufferSize::Fixed(size),
     };
-    let samples = Arc::new(Mutex::new(Vec::new()));
-    let failure = Arc::new(Mutex::new(None));
+    let input = Arc::new(Input::new(rate)?);
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => build::<f32>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::I16 => build::<i16>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::I32 => build::<i32>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::U16 => build::<u16>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::U8 => build::<u8>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::I8 => build::<i8>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::I24 => build::<cpal::I24>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
-        cpal::SampleFormat::F64 => build::<f64>(
-            &device,
-            stream_config,
-            samples.clone(),
-            failure.clone(),
-            level,
-        ),
+        cpal::SampleFormat::F32 => build::<f32>(&device, stream_config, &input),
+        cpal::SampleFormat::I16 => build::<i16>(&device, stream_config, &input),
+        cpal::SampleFormat::I32 => build::<i32>(&device, stream_config, &input),
+        cpal::SampleFormat::U16 => build::<u16>(&device, stream_config, &input),
+        cpal::SampleFormat::U8 => build::<u8>(&device, stream_config, &input),
+        cpal::SampleFormat::I8 => build::<i8>(&device, stream_config, &input),
+        cpal::SampleFormat::I24 => build::<cpal::I24>(&device, stream_config, &input),
+        cpal::SampleFormat::F64 => build::<f64>(&device, stream_config, &input),
         format => {
             return Err(AudioError::Stream(format!(
                 "unsupported sample format: {format}"
@@ -299,60 +379,23 @@ fn open(requested: Option<&str>, level: Box<dyn Fn(f32) + Send>) -> Result<Opene
         }
     }
     .map_err(stream_error)?;
-    Ok((stream, samples, failure, rate))
+    Ok((stream, input))
 }
 fn build<T: SizedSample + Send + 'static>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    samples: Arc<Mutex<Vec<f32>>>,
-    failure: Arc<Mutex<Option<String>>>,
-    level: Box<dyn Fn(f32) + Send>,
+    input: &Arc<Input>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels);
-    let rate = config.sample_rate as usize;
-    let mut sum = 0.0_f64;
-    let mut count = 0;
-    let mut first = true;
+    let samples = input.clone();
+    let errors = input.clone();
     device.build_input_stream(
         config,
-        move |data: &[T], _| {
-            if let Ok(mut samples) = samples.lock() {
-                for frame in data.chunks_exact(channels) {
-                    if samples.len() >= rate * MAX_SECONDS {
-                        break;
-                    }
-                    let value = (frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>()
-                        / channels as f32)
-                        .clamp(-1.0, 1.0);
-                    samples.push(value);
-                    sum += f64::from(value) * f64::from(value);
-                    count += 1;
-                    if first || count >= rate / 20 {
-                        first = false;
-                        level(((sum / count as f64).sqrt() as f32).clamp(0.0, 1.0));
-                        sum = 0.0;
-                        count = 0;
-                    }
-                }
-            }
-        },
-        move |e: cpal::Error| {
-            if matches!(
-                e.kind(),
-                cpal::ErrorKind::Xrun
-                    | cpal::ErrorKind::RealtimeDenied
-                    | cpal::ErrorKind::DeviceChanged
-            ) {
-                log::debug!("audio input: {e}");
-                return;
-            }
-            if let Ok(mut failure) = failure.lock() {
-                *failure = Some(e.to_string());
-            }
-        },
+        move |data: &[T], _| samples.push(data, channels),
+        move |e| errors.error(e),
         None,
     )
 }
@@ -368,49 +411,40 @@ fn resample(input: &[f32], rate: u32) -> Result<Vec<f32>, AudioError> {
     if input.is_empty() || rate == SAMPLE_RATE {
         return Ok(input.to_vec());
     }
-    let mut r = FftFixedIn::<f32>::new(rate as usize, SAMPLE_RATE as usize, 1024, 2, 1)
+    const BLOCK: usize = 1024;
+    let mut r = FftFixedIn::<f32>::new(rate as usize, SAMPLE_RATE as usize, BLOCK, 2, 1)
         .map_err(stream_error)?;
-    let delay = r.output_delay();
+    let mut delay = r.output_delay();
     let wanted = (input.len() as u64 * u64::from(SAMPLE_RATE) / u64::from(rate)) as usize;
-    let mut output = Vec::new();
-    for chunk in input.chunks(1024) {
-        let mut block = vec![0.0; 1024];
-        block[..chunk.len()].copy_from_slice(chunk);
-        output.extend(r.process(&[block], None).map_err(stream_error)?.remove(0));
-    }
-    while output.len() < wanted + delay {
+    let mut output = Vec::with_capacity(wanted);
+    let mut scratch = r.output_buffer_allocate(true);
+    let mut chunks = input.chunks(BLOCK);
+    while output.len() < wanted {
+        // Pad the partial last block, then feed silence until the FFT delay
+        // has cleared. Keep only the original duration, including its tail.
+        let chunk = chunks.next().unwrap_or_default();
+        let mut padded;
+        let block = if chunk.len() == BLOCK {
+            chunk
+        } else {
+            padded = [0.0; BLOCK];
+            padded[..chunk.len()].copy_from_slice(chunk);
+            &padded
+        };
+        let (_, n) = r
+            .process_into_buffer(&[block], &mut scratch, None)
+            .map_err(stream_error)?;
+        let skip = delay.min(n);
+        delay -= skip;
+        let count = (wanted - output.len()).min(n - skip);
         output.extend(
-            r.process(&[vec![0.0; 1024]], None)
-                .map_err(stream_error)?
-                .remove(0),
+            scratch[0][skip..skip + count]
+                .iter()
+                .map(|s| s.clamp(-1.0, 1.0)),
         );
     }
-    Ok(output[delay..delay + wanted]
-        .iter()
-        .map(|s| s.clamp(-1.0, 1.0))
-        .collect())
+    Ok(output)
 }
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn synthetic_stereo_sine() {
-        let stereo: Vec<f32> = (0..48_000)
-            .flat_map(|i| {
-                let x = (std::f32::consts::TAU * 440.0 * i as f32 / 48_000.0).sin();
-                [x, x * 0.5]
-            })
-            .collect();
-        let mono: Vec<f32> = stereo
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|f| (f[0] + f[1]) / 2.0)
-            .collect();
-        let out = resample(&mono, 48_000).unwrap();
-        assert_eq!(out.len(), 16_000);
-        assert!((rms(&out) - 0.75 / 2.0_f32.sqrt()).abs() < 0.01);
-        fn send_sync<T: Send + Sync>() {}
-        send_sync::<Recorder>();
-    }
-}
+mod tests;
