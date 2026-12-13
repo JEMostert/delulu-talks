@@ -1304,6 +1304,18 @@ mod tests {
         // A socket file left behind by a crashed daemon: nobody listens.
         let stale = gone.path().join("stale.sock");
         drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+        // A parallel test can fork while the fixture is bound, keeping a copy
+        // of the listener until exec. Establish that the socket is actually
+        // stale before exercising the probe, which must succeed on one try.
+        let start = std::time::Instant::now();
+        loop {
+            match std::os::unix::net::UnixStream::connect(&stale) {
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => break,
+                Err(e) => panic!("unexpected stale socket error: {e}"),
+                Ok(_) => assert!(start.elapsed() < PROBE_WAIT, "listener still open"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(probe(Some(&stale), PROBE_WAIT), Probe::Nothing);
         // A listener that does not answer in time may be a daemon still starting.
         let quiet = gone.path().join("quiet.sock");
