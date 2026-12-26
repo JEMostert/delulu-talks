@@ -15,8 +15,10 @@ import type {
   MusicModelRow,
   MusicEngine,
   AceLm,
+  DiveRequest,
 } from "./ipc";
 import { splitTerms } from "./helpers";
+import { mockDive } from "./mockDive";
 import type {
   Event,
   EventName,
@@ -47,7 +49,8 @@ let settings: Settings = {
 // Dev-only URL switches: ?firstRun, ?empty, ?phase=error|loadingModel|…,
 // ?history=many (2,400 transcripts over 80 days), ?hotkey=none|error,
 // ?theme=light|dark,
-// ?radio&onair (Delulu FM already playing).
+// ?radio&onair (Delulu FM already playing),
+// ?dive=<state> (see mockDive.ts).
 const params = new URLSearchParams(location.search);
 const cleanupParam = params.get("cleanup") as CleanupStatus["state"] | null;
 if (params.get("cleanupModel") === "e2b") settings.cleanupModel = "gemma-4-e2b";
@@ -870,7 +873,9 @@ export async function invoke<T>(
   let result: unknown;
   switch (command) {
     case "dive":
-      throw "Open Delulu on your desktop to use Dive.";
+      return mockDive(args?.request as DiveRequest, params.get("dive"), () =>
+        emit("dive-changed", null),
+      ) as T;
     case "assistant":
     case "assistant_voice":
       throw "Open Delulu on your desktop to use local tasks.";

@@ -1,25 +1,38 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { byteLength, localCommand, maxBytes } from "../dive";
-import type { DiveSnapshot } from "../ipc";
+import {
+  byteLength,
+  emptyChoice,
+  localCommand,
+  maxBytes,
+  nextStep,
+  pickModel,
+} from "../dive";
+import type { DiveProvider, DiveSnapshot } from "../ipc";
 import { pearlTarget } from "../pearl/model";
 import type { AppState } from "../state";
 import { Dive } from "./Dive";
 
+const choice = { instance: "fixture", model: "voice", options: {} };
+const profile = {
+  conversation: choice,
+  action: { ...choice, model: "action" },
+  pauseMs: 1200,
+};
 const session: DiveSnapshot = {
-  active: true,
-  phase: "idle",
-  overlay: true,
+  active: false,
+  phase: "off",
+  overlay: false,
   level: 0,
   captions: false,
   transcript: "",
   asked: "",
   reply: "",
   providers: [],
-  profile: null,
+  profile,
   continuous: false,
+  paused: false,
   messages: [],
-
   mainApproval: false,
   companionApproval: false,
   card: null,
@@ -29,34 +42,134 @@ const session: DiveSnapshot = {
   connecting: false,
   assisted: true,
   approvalSeconds: null,
-  remembered: false,
+  code: null,
+  running: true,
+  saved: true,
+  remembered: true,
   restoring: false,
   keyring: true,
-  allowAutomatic: false,
   t3: true,
   endpoint: "http://127.0.0.1:5133/mcp",
   main: null,
   companion: null,
 };
+const live: Partial<DiveSnapshot> = {
+  active: true,
+  overlay: true,
+  phase: "listening",
+  continuous: true,
+};
+const message = { user: true, text: "Open my editor.", card: null };
 
-function render(snapshot: Partial<DiveSnapshot> = {}, draft = "") {
+function render(snapshot: Partial<DiveSnapshot> = {}, dive = {}) {
+  const view = { ...session, ...snapshot };
   const state = {
-    dive: { snapshot: { ...session, ...snapshot }, draft },
-  } as AppState;
+    dive: { snapshot: view, draft: "", error: view.error, ...dive },
+  } as unknown as AppState;
   return renderToStaticMarkup(<Dive state={state} />);
 }
+const step = (snapshot: Partial<DiveSnapshot>) =>
+  nextStep({ ...session, ...snapshot });
 
-test("Dive starts local and a transcript cannot directly send to T3", () => {
-  const html = render({ transcript: "Check my mail." }, "Check my mail.");
-  expect(html).toContain("Check my mail.");
-  expect(html).not.toContain("Send to Tasks");
-  expect(html).not.toContain("Send to T3");
-  expect(html).toContain("Run locally");
-  expect(render({ t3: false })).not.toContain("T3 Main");
-  expect(render({ active: false, phase: "off" })).toContain("Start Dive");
-  expect(render({ phase: "listening" })).toContain("Finish &amp; review");
-  expect(html).not.toContain("Speak replies");
-  expect(html).toContain("Show replies under the pearl");
+test("one next step from a closed T3 Code to listening", () => {
+  const away = { t3: false, profile: null, saved: false };
+  expect(step({ ...away, running: false })).toBe("launch");
+  expect(step(away)).toBe("connect");
+  expect(step({ ...away, connecting: true })).toBe("signin");
+  expect(step({ ...away, connecting: true, restoring: true })).toBe(
+    "reconnecting",
+  );
+  expect(step({ ...away, saved: true })).toBe("reconnect");
+  expect(step({ profile: null })).toBe("models");
+  // A T3 Code that Delulu cannot detect still works once signed in.
+  expect(step({ running: false })).toBe("listen");
+  expect(step(live)).toBe("stop");
+  expect(step({ ...live, paused: true, phase: "idle" })).toBe("stop");
+  expect(step({ ...live, continuous: false })).toBe("finish");
+  expect(step({ ...live, companionApproval: true })).toBe("question");
+});
+
+test("you can type or listen before a session starts", () => {
+  const html = render({}, { draft: "Check my mail." });
+  expect(html).toContain("Start listening");
+  expect(html).toContain("Mic off");
+  expect(html).toMatch(/<button class="button primary">Send/);
+  expect(html).not.toMatch(/New chat|End Dive|readOnly/i);
+});
+
+test("local commands work without T3 Code and free text is never sent", () => {
+  const away = { t3: false, profile: null };
+  expect(render(away)).not.toContain("<textarea");
+  expect(render(away, { draft: "Check my mail." })).toMatch(
+    /<button class="button primary" disabled="">Save/,
+  );
+  expect(render(away, { draft: "save draft Call Alex" })).toMatch(
+    /<button class="button primary">Save draft/,
+  );
+});
+
+test("the microphone and the running job are always visible", () => {
+  expect(render(live)).toContain("Mic on");
+  expect(render({ ...live, paused: true, phase: "idle" })).toContain(
+    "Mic paused",
+  );
+  const working = render({
+    ...live,
+    phase: "working",
+    busy: true,
+    messages: [message],
+  });
+  expect(working).toContain("Stop listening");
+  expect(working).toContain("Stop this job");
+  const asking = render({ ...live, mainApproval: true, messages: [message] });
+  expect(asking).toContain("Open the question");
+  expect(asking).toContain("Stop listening");
+  expect(asking).not.toMatch(/approv/i);
+});
+
+test("a dismissed error leaves a calm screen", () => {
+  const failed: Partial<DiveSnapshot> = {
+    active: true,
+    phase: "error",
+    error: "No answer.",
+  };
+  expect(render(failed)).toContain("Something went wrong");
+  expect(render(failed, { error: "" })).not.toContain("Something went wrong");
+});
+
+test("the first model fills the other role and never replaces a choice", () => {
+  const effort = { id: "effort", values: ["low", "high"], default: null };
+  const providers: DiveProvider[] = [
+    {
+      id: "p",
+      name: "P",
+      models: [
+        { id: "a", label: "A", effort },
+        { id: "b", label: "B", effort: null },
+      ],
+    },
+  ];
+  const empty = {
+    conversation: emptyChoice,
+    action: emptyChoice,
+    pauseMs: 1200,
+  };
+  const a = { instance: "p", model: "a" };
+  const both = pickModel(empty, "action", a, providers);
+  expect(both.action.options).toEqual({});
+  expect(both.conversation).toEqual({ ...a, options: { effort: "low" } });
+  const next = pickModel(
+    both,
+    "conversation",
+    { instance: "p", model: "b" },
+    providers,
+  );
+  expect(next.conversation).toEqual({
+    instance: "p",
+    model: "b",
+    options: {},
+  });
+  expect(next.action).toEqual(both.action);
 });
 
 test("only explicit local commands run and multiline text survives", () => {
@@ -76,18 +189,8 @@ test("only explicit local commands run and multiline text survives", () => {
   }
 });
 
-test("one conversation, no destination selector, explicit live microphone control", () => {
-  const choice = { instance: "fixture", model: "voice", options: {} };
-  const profile = {
-    conversation: choice,
-    action: { ...choice, model: "action" },
-    automatic: false,
-    pauseMs: 1200,
-  };
+test("replies are text and cards, never markup", () => {
   const html = render({
-    profile,
-    busy: true,
-    mainApproval: true,
     messages: [
       {
         user: false,
@@ -102,15 +205,8 @@ test("one conversation, no destination selector, explicit live microphone contro
       },
     ],
   });
-  expect(html).toContain("Start listening");
-  expect(html).toContain("approval in T3");
   expect(html).toContain("&lt;script&gt;blocked&lt;/script&gt;");
   expect(html).toContain("<meter");
-  expect(html).not.toMatch(/Open Tasks|Companion|T3 Main|destination/);
-  expect(render({ profile, continuous: true, phase: "working" })).toContain(
-    "Stop listening",
-  );
-  expect(render({ profile, overlay: false })).not.toContain("Start listening");
   expect(byteLength("🌊".repeat(maxBytes / 4 + 1))).toBeGreaterThan(maxBytes);
 });
 
