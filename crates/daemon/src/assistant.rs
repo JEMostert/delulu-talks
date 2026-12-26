@@ -1,5 +1,6 @@
 //! Shared by delulud and the in-process server in the default Talks app.
-//! No microphone, clipboard, typing or shell method is exposed on this API.
+//! No microphone, clipboard or shell method is exposed on this API. `pointer`
+//! is the visible hand that acts in the window in front, for Dive's own worker.
 use delulu_computer::Computer;
 use delulu_dictation::stt::{self, EngineHost, EngineJob};
 use delulu_store::Settings;
@@ -20,7 +21,7 @@ struct Service {
     queue: OnceLock<Result<Queue, String>>,
     computer: Computer,
     #[cfg(target_os = "linux")]
-    paint: crate::paint::Paint,
+    hand: crate::hand::Hand,
     speech: Speech,
     busy: Busy,
     locked: AtomicBool,
@@ -102,7 +103,7 @@ impl Assistant {
             queue: OnceLock::new(),
             computer: Computer::new(),
             #[cfg(target_os = "linux")]
-            paint: Default::default(),
+            hand: Default::default(),
             speech,
             busy,
             locked: AtomicBool::new(false),
@@ -114,15 +115,10 @@ impl Assistant {
         let _ = self.0.stop_voice.set(Box::new(stop));
         self
     }
-    pub fn drawing(&self) -> Option<String> {
+    /// Let go of the mouse and keyboard, and take the pointer off the screen.
+    pub fn stop_pointer(&self) {
         #[cfg(target_os = "linux")]
-        return self.0.paint.frame();
-        #[cfg(not(target_os = "linux"))]
-        None
-    }
-    pub fn stop_drawing(&self) {
-        #[cfg(target_os = "linux")]
-        self.0.paint.stop();
+        self.0.hand.stop();
     }
     pub fn call(&self, request: Value) -> Result<Value, String> {
         let before = self.0.stops.load(Ordering::Acquire);
@@ -138,15 +134,14 @@ impl Assistant {
                 return Ok(json!({"stopGeneration":self.0.stops.load(Ordering::Acquire)}))
             }
             #[cfg(target_os = "linux")]
-            "kleki" => {
-                return self.0.paint.draw(&request, || {
+            "pointer" => {
+                return self.0.hand.run(&request, &|| {
                     self.0.locked.load(Ordering::Acquire)
                         || self.0.stops.load(Ordering::Acquire) != before
                 })
             }
-            "drawing" => return Ok(json!(self.drawing())),
-            "stop_drawing" => {
-                self.stop_drawing();
+            "stop_pointer" => {
+                self.stop_pointer();
                 return Ok(json!({}));
             }
             "computer" => {
@@ -205,7 +200,7 @@ impl Assistant {
             stop()
         }
         self.0.stops.fetch_add(1, Ordering::AcqRel);
-        self.stop_drawing();
+        self.stop_pointer();
         self.0.computer.stop()
     }
 

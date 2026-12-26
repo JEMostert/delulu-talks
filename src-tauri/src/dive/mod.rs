@@ -80,7 +80,6 @@ pub(crate) struct Snapshot {
     asked: String,
     reply: String,
     messages: Vec<Message>,
-    drawing: Option<String>,
     continuous: bool,
     paused: bool,
     profile: Option<Profile>,
@@ -249,18 +248,18 @@ fn session(app: &AppHandle) -> Dive {
     app.state::<Dive>().inner().clone()
 }
 
-fn stop_drawing(app: &AppHandle) {
+fn stop_pointer(app: &AppHandle) {
     if let Some(service) = app.try_state::<delulu_daemon::assistant::Assistant>() {
-        service.stop_drawing();
+        service.stop_pointer();
     } else {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = assistant::assistant(app, json!({"op":"stop_drawing"})).await;
+            let _ = assistant::assistant(app, json!({"op":"stop_pointer"})).await;
         });
     }
 }
 pub(crate) fn end(app: &AppHandle) {
-    stop_drawing(app);
+    stop_pointer(app);
     let Some(d) = app.try_state::<Dive>() else {
         return;
     };
@@ -442,12 +441,7 @@ pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
             }
         }
     }
-    let mut view = d.lock().snapshot();
-    if view.active {
-        view.drawing = app
-            .try_state::<delulu_daemon::assistant::Assistant>()
-            .and_then(|a| a.drawing());
-    }
+    let view = d.lock().snapshot();
     Ok(view)
 }
 

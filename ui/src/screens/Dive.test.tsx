@@ -241,13 +241,3 @@ test("Dive's pearl responds to the microphone and rests when idle", () => {
   expect(pearlTarget("dive-thinking", null).rings).toBeGreaterThan(0);
   expect(pearlTarget("dive-idle", null).voice).toBe(0);
 });
-
-test("Kleki frames appear in the conversation only while supplied", () => {
-  const messages = [{ user: true, text: "Draw a cat", card: null }];
-  const active = render({ messages, drawing: "iVBORw0KGgo=" });
-  expect(active).toContain("Kleki · Separate canvas");
-  expect(active).toContain("data:image/png;base64,iVBORw0KGgo=");
-  expect(render({ messages, drawing: null })).not.toContain(
-    "Kleki · Separate canvas",
-  );
-});

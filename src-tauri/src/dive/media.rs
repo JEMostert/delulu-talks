@@ -202,7 +202,7 @@ fn cue(s: &State) -> String {
     format!("{msg}\n")
 }
 
-async fn draw(app: &AppHandle, d: &Dive, epoch: u64) -> Option<()> {
+async fn draw(d: &Dive, epoch: u64) -> Option<()> {
     let mut child = Command::new(delulu_overlay::native_pill()?)
         .arg("--dive")
         .stdin(Stdio::piped())
@@ -226,22 +226,13 @@ async fn draw(app: &AppHandle, d: &Dive, epoch: u64) -> Option<()> {
     }
     let mut previous = String::new();
     loop {
-        let (mut json, listening) = {
+        let (json, listening) = {
             let s = d.lock();
             if !s.live(epoch) {
                 return None;
             }
             (cue(&s), s.listening || s.hearing)
         };
-        if let Some(frame) = app
-            .try_state::<delulu_daemon::assistant::Assistant>()
-            .and_then(|a| a.drawing())
-        {
-            if frame.len() + json.len() < 64000 {
-                json.truncate(json.len() - 2);
-                json.push_str(&format!(",\"drawing\":\"{frame}\"}}\n"));
-            }
-        }
         // The helper deliberately decays stale levels. Send sustained
         // vowels even when their rounded level hasn't changed.
         let delay = Duration::from_millis(if listening { 33 } else { 100 });
@@ -261,7 +252,7 @@ async fn draw(app: &AppHandle, d: &Dive, epoch: u64) -> Option<()> {
 
 pub(super) async fn overlay(app: AppHandle, epoch: u64) {
     let d = session(&app);
-    draw(&app, &d, epoch).await;
+    draw(&d, epoch).await;
     let voice = {
         let mut s = d.lock();
         if !s.live(epoch) {

@@ -44,7 +44,6 @@ pub fn render(args: &[String], reduce: bool) -> i32 {
         return 2;
     }
     let cue = Cue {
-        drawing: None,
         state,
         level: Some(level),
         label: (label != "-").then(|| label.clone()),
@@ -87,7 +86,6 @@ pub fn demo(args: &[String], reduce: bool) -> i32 {
             _ => Phase::Done,
         };
         pearl.apply(Cue {
-            drawing: None,
             state,
             level: Some(level),
             label: None,

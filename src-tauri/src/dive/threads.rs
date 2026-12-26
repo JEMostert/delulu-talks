@@ -84,7 +84,7 @@ pub(super) fn queued_runs(s: &mut State) -> Vec<Run> {
         .collect()
 }
 fn stop_work(app: &AppHandle, s: &mut State) {
-    stop_drawing(app);
+    stop_pointer(app);
     s.work_id += 1;
     for run in queued_runs(s) {
         if let Some(client) = s.t3.clone() {

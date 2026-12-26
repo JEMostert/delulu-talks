@@ -12,7 +12,7 @@ pub mod client;
 pub mod demo;
 pub mod desktop;
 #[cfg(target_os = "linux")]
-mod paint;
+mod hand;
 pub mod instance;
 pub mod live;
 pub mod logger;

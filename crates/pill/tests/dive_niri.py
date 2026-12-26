@@ -3,8 +3,7 @@ Niri, Xvfb, dbus-run-session and the system Python GTK 3 bindings.
 
 Only a private X display, Wayland compositor and bus see the test windows.
 Use --app DIR to additionally exercise the installed-style app and CLI in DIR.
-Add --kleki after --app DIR to draw on the live Kleki website with a fresh
-Chromium profile. No microphone or playback is involved.
+No microphone or playback is involved.
 """
 import json
 import os
@@ -25,15 +24,8 @@ def run():
         env = dict(PATH="/usr/bin:/bin", HOME=home, XDG_RUNTIME_DIR=home,
                    LANG="C.UTF-8", LIBGL_ALWAYS_SOFTWARE="1", NO_AT_BRIDGE="1",
                    GIO_USE_VFS="local")
-        if "--kleki" in sys.argv and extra:
-            extra.append("--kleki")
-            installed = Path.home() / ".cache/ms-playwright"
-            if installed.is_dir():
-                cache = Path(home) / "cache"
-                cache.mkdir()
-                (cache / "ms-playwright").symlink_to(installed)
         sp.run(["xvfb-run", "-a", "dbus-run-session", "--", "/usr/bin/python3",
-                __file__, "--isolated", binary, *extra], env=env, check=True, timeout=150 if "--kleki" in extra else 60)
+                __file__, "--isolated", binary, *extra], env=env, check=True, timeout=60)
 
 
 def isolated(binary, scenario=None):
@@ -44,7 +36,7 @@ def isolated(binary, scenario=None):
         raise SystemExit("Expected a fresh Xvfb session")
     config = home / "config.kdl"
     config.write_text("hotkey-overlay { skip-at-startup; }\nanimations { off; }\n"
-                      "xwayland-satellite { off; }\n")
+                      "xwayland-satellite { off; }\n" + os.environ.get("TEST_NIRI", ""))
     with sp.Popen(["niri", "-c", config]) as niri:
         try:
             for _ in range(150):
@@ -195,39 +187,6 @@ def test(home, binary):
             def call(op):
                 return json.loads(sp.check_output([daemon, "tasks", "@stdin"],
                     input=json.dumps({"op": op}).encode(), env=env, timeout=6))
-            if "--kleki" in sys.argv:
-                paint = json.dumps({"op": "kleki", "strokes": [
-                    [[150, 100], [730, 100], [440, 640], [150, 100]],
-                    [[320, 225], [560, 225], [440, 440], [320, 225]],
-                ]})
-                for cancel in (True, False):
-                    with sp.Popen([daemon, "tasks", paint], env=env, text=True,
-                                  stdout=sp.PIPE, stderr=sp.PIPE) as draw:
-                        frames = set()
-                        deadline = time.monotonic() + 40
-                        while draw.poll() is None and time.monotonic() < deadline:
-                            pump(.08)
-                            check(True)
-                            frame = call("drawing")
-                            if frame:
-                                frames.add(frame)
-                            if cancel and len(frames) >= 3:
-                                call("stop_all")
-                                break
-                        output, error = draw.communicate(timeout=10)
-                        assert len(frames) >= 3, error
-                        if cancel:
-                            assert draw.returncode and "stopped" in error
-                            assert not list(home.rglob("Kleki-*.png"))
-                            await_layer(False)
-                            sp.run([app, "--dive-check"], env=env, check=True, timeout=6)
-                            await_layer(True)
-                        else:
-                            assert draw.returncode == 0, error
-                            image = Path(json.loads(output)["path"])
-                            assert image.is_relative_to(home)
-                            assert image.read_bytes().startswith(b"\x89PNG")
-                print("Verified real Kleki drawing, live frames, unchanged GTK focus and mid-drag Stop all")
             before = call("dive_guard")
             assert not call("stop_all")["tasks"]
             await_layer(False)

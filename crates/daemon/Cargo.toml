@@ -31,10 +31,10 @@ serde_json.workspace = true
 libc.workspace = true
 log.workspace = true
 zbus.workspace = true
+base64 = "0.22"
 # Only what the daemon uses; no `full`, so no blocking-pool extras or fs.
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "sync", "time", "signal", "macros"] }
 
-tempfile = "3"
-
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }

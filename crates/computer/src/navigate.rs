@@ -34,8 +34,8 @@ pub struct App {
 
 type Result<T> = std::result::Result<T, String>;
 
-fn ask(request: &Value) -> Result<Value> {
-    const NO: &str = "Desktop navigation needs a running Niri session.";
+pub(crate) fn ask(request: &Value) -> Result<Value> {
+    const NO: &str = "Desktop control needs a running Niri session.";
     let path = std::env::var_os("NIRI_SOCKET").ok_or(NO)?;
     let mut socket = UnixStream::connect(path).map_err(|_| NO)?;
     let wait = Some(Duration::from_secs(3));

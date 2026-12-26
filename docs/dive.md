@@ -25,15 +25,15 @@ For other setups expand **Sign in by hand** and use the local loopback MCP endpo
 
 **Live listening continues when you close the window.** Nearby voices can be picked up. Dictation takes over the microphone and listening resumes when it is done. Losing the desktop pearl, a reported session lock or an emergency stop also ends capture. The app never starts live listening at login. To end Dive from a terminal use `delulu-talks --end-dive`. The app installs no shortcut and changes no compositor settings.
 
-## Draw in Kleki on Linux
+## The pointer on your screen
 
-Ask “Draw a cat in Kleki.” Dive opens a fresh Chromium session on kleki.com, draws with its own oyster pointer and saves the canvas as a PNG in **Pictures → Delulu**. Watch under the desktop pearl or in the Dive conversation. The overlay passes clicks through to your desktop. Use **Stop all** to cancel. A new picture starts on a blank canvas. This version draws black lines and dots. It cannot change your open Vivaldi tab, reuse a document or operate arbitrary windows.
+Ask “Open a new tab, go to Kleki and draw a cat.” On Niri, Actions works in your own browser and apps with a real mouse and keyboard. A small oyster shows where it is: its shells meet at the exact click point and snap shut on a click. It looks at a picture of the window, acts, and looks again to check.
 
-![The oyster pointer drawing the second eye](assets/dive-kleki-pointer.png)
+![A cat drawn by the Actions model in Vivaldi](assets/dive-pointer-kleki.png)
 
-[Finished test drawing](assets/dive-kleki-cat.png)
-
-Chromium or Chrome and a network connection are required. The Linux browser installed by Playwright in the standard user cache also works. The session has a temporary profile, with no access to your usual tabs or sign-ins. Kleki receives normal website traffic and the drawing events. Don't draw sensitive material there. No browser extension or separate MCP registration is required.
+- **Your mouse is shared.** While Dive clicks or draws, it moves your real cursor and brings the window to the front. Move your mouse and Dive lets go at once. It waits for a pause before it takes the mouse again. Switching windows, **Stop all** and a session lock also make it let go.
+- **It can point things out.** Ask “Where do I download this?” and Dive can put a ring, an arrow or a short label on your screen without touching the mouse. Clicks go through these marks.
+- **It sees the window in front.** Pictures of that window go to the model you chose for Actions. Anything lying over the window, such as a notification, is in the picture too.
 
 ## How a turn works
 

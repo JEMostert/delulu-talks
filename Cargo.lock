@@ -1133,15 +1133,18 @@ name = "delulu-computer"
 version = "1.9.0"
 dependencies = [
  "base64 0.22.1",
- "libc",
+ "delulu-pill",
  "png",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
+ "tiny-skia",
  "uuid",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
  "wayland-server",
 ]
 
@@ -1153,6 +1156,7 @@ version = "1.9.0"
 name = "delulu-daemon"
 version = "1.9.0"
 dependencies = [
+ "base64 0.22.1",
  "delulu-audio",
  "delulu-cleanup",
  "delulu-computer",
@@ -1299,7 +1303,6 @@ dependencies = [
 name = "delulu-pill"
 version = "1.9.0"
 dependencies = [
- "base64 0.22.1",
  "libc",
  "serde",
  "serde_json",

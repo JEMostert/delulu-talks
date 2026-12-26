@@ -1,4 +1,5 @@
-//! Computer has no access to the dictation keyboard, clipboard or human seat.
+//! `Computer` observes and has no input. `pointer` is the visible hand that Dive
+//! uses on request: it shares the seat and lets go when the user takes over.
 //! Titles and previews are ephemeral. Never log or put either in task history.
 
 use serde::Serialize;
@@ -9,9 +10,13 @@ pub use gesture::{Gesture, Key, Point};
 #[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
-pub mod kleki;
-#[cfg(target_os = "linux")]
 pub mod navigate;
+#[cfg(target_os = "linux")]
+mod marks;
+#[cfg(target_os = "linux")]
+mod oyster;
+#[cfg(target_os = "linux")]
+pub mod pointer;
 #[cfg(target_os = "linux")]
 mod niri;
 

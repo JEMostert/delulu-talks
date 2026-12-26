@@ -1,5 +1,5 @@
-//! One isolated Wayland connection per preview. Bind only the toplevel
-//! capture protocol. The output-source and input protocols are never bound.
+//! One isolated Wayland connection per picture. Previews bind only the toplevel
+//! capture protocol. [`screen`] serves the pointer, which needs exact positions.
 
 use std::{
     collections::HashMap,
@@ -29,6 +29,7 @@ use wayland_protocols::ext::{
     image_capture_source::v1::client::{
         ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1 as Sources,
         ext_image_capture_source_v1::ExtImageCaptureSourceV1 as Source,
+        ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 as Screens,
     },
     image_copy_capture::v1::client::{
         ext_image_copy_capture_frame_v1::{
@@ -58,46 +59,84 @@ pub(super) fn read(window: &Window, peer: UCred, current: &dyn Fn() -> bool) -> 
     let qh = client.queue.handle();
     let _list = client.bind::<List>();
     let sources = client.bind::<Sources>();
-    let manager = client.bind::<Manager>();
-    let shm = client.bind::<wl_shm::WlShm>();
     client.sync()?;
     let handle = client.state.target(window)?.clone();
     let source = sources.create_source(&handle, &qh, ());
-    let session = manager.create_session(&source, Options::empty(), &qh, ());
-    client.wait(|s| s.constraints)?;
-    if !client.state.xrgb {
-        return Err(io::Error::other(
-            "The compositor does not support XRGB window previews.",
-        ));
-    }
-    if !current() || client.state.target(window)? != &handle {
-        return Err(io::Error::other(CHANGED));
-    }
-    let (width, height) = client.state.size;
-    let size = checked_size(width, height)?;
-    let file = File::from(memfd_create("delulu-preview", MemfdFlags::CLOEXEC)?);
-    file.set_len(size as u64)?;
-    let pool = shm.create_pool(file.as_fd(), size as i32, &qh, ());
-    let buffer = pool.create_buffer(
-        0,
-        width as i32,
-        height as i32,
-        (width * 4) as i32,
-        wl_shm::Format::Xrgb8888,
-        &qh,
-        (),
-    );
-    let frame = session.create_frame(&qh, ());
-    frame.attach_buffer(&buffer);
-    frame.damage_buffer(0, 0, width as i32, height as i32);
-    frame.capture();
-    client.wait(|s| s.ready)?;
-    if !current() || client.state.target(window)? != &handle || !client.state.normal {
-        return Err(io::Error::other(CHANGED));
-    }
-    let mut pixels = vec![0; size];
-    file.read_exact_at(&mut pixels, 0)?;
+    let (pixels, width, height) = client.grab(&source, |s| {
+        current() && !s.flipped && s.target(window).ok() == Some(&handle)
+    })?;
     encode(&pixels, width, height, window.token.clone())
+}
+
+/// Everything on one screen, as native-endian XRGB in physical pixels.
+pub(super) fn screen(name: &str, peer: UCred) -> io::Result<(Vec<u8>, u32, u32)> {
+    let mut client = Client::new(peer, Duration::from_secs(3))?;
+    let qh = client.queue.handle();
+    let screens: Screens = client.bind();
+    for id in client.state.outputs.clone() {
+        client
+            .registry
+            .bind::<wl_output::WlOutput, _, _>(id, 4, &qh, ());
+    }
+    client.sync()?;
+    let output = client.state.names.get(name).cloned();
+    let output = output.ok_or_else(|| io::Error::other("That screen is no longer connected."))?;
+    let source = screens.create_source(&output, &qh, ());
+    let (mut pixels, width, height) = client.grab(&source, |_| true)?;
+    // Niri inside another window system draws its screen upside down.
+    if client.state.flipped {
+        let row = width as usize * 4;
+        pixels = pixels.rchunks_exact(row).flatten().copied().collect();
+    }
+    Ok((pixels, width, height))
+}
+
+impl Client {
+    fn grab(
+        &mut self,
+        source: &Source,
+        current: impl Fn(&State) -> bool,
+    ) -> io::Result<(Vec<u8>, u32, u32)> {
+        let client = self;
+        let qh = client.queue.handle();
+        let manager = client.bind::<Manager>();
+        let shm = client.bind::<wl_shm::WlShm>();
+        let session = manager.create_session(source, Options::empty(), &qh, ());
+        client.wait(|s| s.constraints)?;
+        if !client.state.xrgb {
+            return Err(io::Error::other(
+                "The compositor does not support XRGB window previews.",
+            ));
+        }
+        if !current(&client.state) {
+            return Err(io::Error::other(CHANGED));
+        }
+        let (width, height) = client.state.size;
+        let size = checked_size(width, height)?;
+        let file = File::from(memfd_create("delulu-preview", MemfdFlags::CLOEXEC)?);
+        file.set_len(size as u64)?;
+        let pool = shm.create_pool(file.as_fd(), size as i32, &qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            width as i32,
+            height as i32,
+            (width * 4) as i32,
+            wl_shm::Format::Xrgb8888,
+            &qh,
+            (),
+        );
+        let frame = session.create_frame(&qh, ());
+        frame.attach_buffer(&buffer);
+        frame.damage_buffer(0, 0, width as i32, height as i32);
+        frame.capture();
+        client.wait(|s| s.ready)?;
+        if !current(&client.state) || !(client.state.normal || client.state.flipped) {
+            return Err(io::Error::other(CHANGED));
+        }
+        let mut pixels = vec![0; size];
+        file.read_exact_at(&mut pixels, 0)?;
+        Ok((pixels, width, height))
+    }
 }
 
 fn checked_size(width: u32, height: u32) -> io::Result<usize> {
@@ -235,12 +274,15 @@ struct Identity {
 #[derive(Default)]
 struct State {
     globals: HashMap<String, u32>,
+    outputs: Vec<u32>,
+    names: HashMap<String, wl_output::WlOutput>,
     handles: HashMap<Handle, Identity>,
     size: (u32, u32),
     xrgb: bool,
     synced: bool,
     constraints: bool,
     normal: bool,
+    flipped: bool,
     ready: bool,
     failed: bool,
 }
@@ -261,6 +303,7 @@ impl State {
 }
 
 delegate_noop!(State: ignore Sources);
+delegate_noop!(State: ignore Screens);
 delegate_noop!(State: ignore Source);
 delegate_noop!(State: ignore Manager);
 delegate_noop!(State: ignore wl_shm::WlShm);
@@ -282,6 +325,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 interface,
                 version,
             } if version >= 1 => {
+                if interface == "wl_output" && version >= 4 {
+                    s.outputs.push(name);
+                }
                 s.globals.insert(interface, name);
             }
             wl_registry::Event::GlobalRemove { name } => s.globals.retain(|_, id| *id != name),
@@ -300,6 +346,21 @@ impl Dispatch<wl_callback::WlCallback, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         s.synced = true;
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for State {
+    fn event(
+        s: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            s.names.insert(name, output.clone());
+        }
     }
 }
 
@@ -385,7 +446,8 @@ impl Dispatch<CaptureFrame, ()> for State {
     ) {
         match event {
             frame::Event::Transform { transform } => {
-                s.normal = transform == WEnum::Value(wl_output::Transform::Normal)
+                s.normal = transform == WEnum::Value(wl_output::Transform::Normal);
+                s.flipped = transform == WEnum::Value(wl_output::Transform::Flipped180);
             }
             frame::Event::Ready => s.ready = true,
             frame::Event::Failed { .. } => s.failed = true,

@@ -29,7 +29,12 @@ commands:
                               see delulud mcp --help for opt-in tools)
   desktop <action> [NAME]     get around a Niri desktop: go NAME, windows, focus ID,
                               apps [NAME], thread LINK, open TARGET (prints JSON)
-  tasks @stdin                draw in a new Kleki canvas with {\"op\":\"kleki\",\"strokes\":[[[100,100],[500,500]]]}
+  pointer <action>            use the visible pointer in the window in front:
+                              look [ID], move X Y, click X Y [left|right|middle]
+                              [COUNT], drag JSON, scroll X Y CLICKS, type TEXT,
+                              key CTRL+L, mark JSON [SECONDS]. Use @stdin for
+                              drag, type and mark. Prints
+                              JSON with a new picture of the window.
   stop-all                    emergency stop for all Assistant work
   state                       print the state snapshot as JSON
   toggle                      start or stop dictation
@@ -62,7 +67,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--demo" => parsed.demo = true,
             "--still" => parsed.still = true,
-            _ if parsed.command == "mcp" => parsed.rest.push(arg),
+            _ if matches!(parsed.command.as_str(), "mcp" | "pointer") => parsed.rest.push(arg),
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             _ if parsed.command.is_empty() => parsed.command = arg,
             _ => parsed.rest.push(arg),
@@ -129,7 +134,7 @@ fn main() -> ExitCode {
     };
     let result = match args.command.as_str() {
         "daemon" => return daemon(socket, &args),
-        "tasks" | "stop-all" => tasks(&socket, &args),
+        "tasks" | "stop-all" | "pointer" => tasks(&socket, &args),
         "state" => state(&socket),
         "toggle" => toggle(&socket),
         "press" | "release" => dictation_key(&socket, args.command == "press"),
@@ -338,12 +343,71 @@ fn events(socket: &std::path::Path, topics: &[String]) -> Result<(), ClientError
     }
 }
 
+fn pointer(args: &[String]) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    use std::io::Read;
+    const USAGE: &str = "Expected look [ID], move X Y, click X Y [left|right|middle] [COUNT], drag JSON, scroll X Y CLICKS, type TEXT, key KEYS or mark JSON [SECONDS].";
+    let mut args: Vec<String> = args.to_vec();
+    if let Some(last) = args.last_mut().filter(|a| *a == "@stdin") {
+        last.clear();
+        std::io::stdin()
+            .take(1024 * 1024)
+            .read_to_string(last)
+            .map_err(|e| e.to_string())?;
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let n = |v: &str| {
+        v.parse::<f64>()
+            .map_err(|_| format!("“{v}” is not a number."))
+    };
+    let whole = |v: &str| {
+        v.parse::<i64>()
+            .map_err(|_| format!("“{v}” is not a whole number."))
+    };
+    let act = match args.as_slice() {
+        ["look"] => json!({"do":"look"}),
+        ["look", id] => json!({"do":"look","window":whole(id)?}),
+        ["move", x, y] => json!({"do":"move","x":n(x)?,"y":n(y)?}),
+        ["click", x, y, rest @ ..] if rest.len() < 3 => {
+            let mut act = json!({"do":"click","x":n(x)?,"y":n(y)?});
+            for word in rest {
+                match whole(word) {
+                    Ok(count) => act["count"] = json!(count),
+                    Err(_) => act["button"] = json!(word),
+                }
+            }
+            act
+        }
+        ["drag", strokes] => {
+            let strokes: serde_json::Value = serde_json::from_str(strokes)
+                .map_err(|e| format!("Pass strokes as [[[x,y],[x,y]],…]: {e}"))?;
+            json!({"do":"drag","strokes":strokes})
+        }
+        ["scroll", x, y, clicks] => {
+            json!({"do":"scroll","x":n(x)?,"y":n(y)?,"clicks":whole(clicks)?})
+        }
+        ["type", text @ ..] if !text.is_empty() => json!({"do":"type","text":text.join(" ")}),
+        ["mark", marks, seconds @ ..] if seconds.len() < 2 => {
+            let marks: serde_json::Value = serde_json::from_str(marks).map_err(|e| {
+                format!("Pass marks as [{{\"ring\":[x,y,w,h],\"text\":\"…\"}}]: {e}")
+            })?;
+            let seconds = seconds.first().map_or(Ok(12.), |v| n(v))?;
+            return Ok(json!({"op":"pointer","seconds":seconds,
+                "act":{"do":"mark","marks":marks}}));
+        }
+        ["key", keys] => json!({"do":"key","keys":keys}),
+        _ => return Err(USAGE.into()),
+    };
+    Ok(json!({"op":"pointer","act":act}))
+}
+
 fn tasks(socket: &std::path::Path, args: &Args) -> Result<(), ClientError> {
     use delulu_proto::api::AssistantParams;
     use std::io::Read;
     let request = match (args.command.as_str(), args.rest.as_slice()) {
         ("stop-all", []) => serde_json::json!({"op":"stop_all"}),
         ("tasks", []) => serde_json::json!({"op":"list"}),
+        ("pointer", rest) => pointer(rest).map_err(ClientError::Protocol)?,
         ("tasks", [arg]) => {
             let mut input = String::new();
             if arg == "@stdin" {
@@ -362,8 +426,8 @@ fn tasks(socket: &std::path::Path, args: &Args) -> Result<(), ClientError> {
         }
     };
     let mut client = Client::connect(socket, "assistant-cli")?;
-    if request["op"] == "kleki" {
-        client.set_timeout(Some(std::time::Duration::from_secs(95)))?;
+    if args.command == "pointer" {
+        client.set_timeout(Some(std::time::Duration::from_secs(110)))?;
     }
     let result = client.call(AssistantParams { request })?;
     if args.command == "stop-all" {

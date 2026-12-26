@@ -16,7 +16,7 @@ pub mod model;
 pub mod protocol;
 pub mod select;
 #[cfg(feature = "render")]
-mod text;
+pub mod text;
 
 pub use model::{audible_level, Message, PillState};
 
