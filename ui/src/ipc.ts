@@ -264,7 +264,6 @@ export type DiveChoice = {
 export type DiveProfile = {
   conversation: DiveChoice;
   action: DiveChoice;
-  automatic: boolean;
   pauseMs: number;
 };
 export type DiveProvider = {
@@ -295,7 +294,15 @@ export type DiveRequest =
         | "cancel"
         | "check"
         | "forget"
-        | "disconnect";
+        | "disconnect"
+        // Stop the current job. Listening and the chat continue.
+        | "halt"
+        // While waiting for approval: copy the same code, or show T3's page again.
+        | "recopy"
+        | "reopen"
+        // Open T3 Code, or the thread in it that has a question.
+        | "launch"
+        | "review";
     }
   | { op: "connect"; url: string; assisted: boolean; remember: boolean }
   | { op: "retry" }
@@ -323,10 +330,15 @@ export type DiveSnapshot = {
   connecting: boolean;
   assisted: boolean;
   approvalSeconds: number | null;
+  /** The one-time code: on the clipboard, or replaced by a newer copy. */
+  code: "copied" | "replaced" | null;
+  /** T3 Code is open on this computer. */
+  running: boolean;
+  /** A saved sign-in exists, even while T3 Code is closed. */
+  saved: boolean;
   remembered: boolean;
   restoring: boolean;
   keyring: boolean;
-  allowAutomatic: boolean;
   endpoint: string;
   main: string | null;
   companion: string | null;
@@ -334,6 +346,8 @@ export type DiveSnapshot = {
   asked: string;
   companionBusy: boolean;
   continuous: boolean;
+  /** Dictation has the microphone. Listening resumes by itself. */
+  paused: boolean;
   providers: DiveProvider[];
   profile: DiveProfile | null;
   messages: { user: boolean; text: string; card: DiveCard | null }[];
