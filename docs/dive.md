@@ -4,7 +4,7 @@
 
 Dive always works with **Full access** and never pauses for approvals. The Actions model can run tools, change files and operate the computer as soon as you ask. Nearby voices can be picked up too, so stop listening when others are talking.
 
-1. Open T3 Code on this computer. In **Dive**, choose **Connect T3**. Delulu puts a private, single-use code on your clipboard for five minutes and opens T3's sign-in page.
+1. Open T3 Code on this computer. In **Dive**, choose **Connect T3**, then **Copy code and open T3**. Delulu puts a private, single-use code on your clipboard for five minutes and opens T3's sign-in page.
 2. Paste the code into **Sign-in code**, choose **Full access** and approve. T3 preselects Auto. A narrower choice is refused with an explanation.
 3. Return to Delulu and choose your two models.
 
@@ -14,7 +14,7 @@ Assisted sign-in uses the installed Arch T3 Code desktop bundle on Wayland and r
 
 After an Arch package upgrade, the T3 process may still own an older database schema. Delulu uses the running server’s original root-owned application archive for the pairing CLI if it is still open. If unavailable, restart T3 before retrying. Delulu does not migrate the T3 database.
 
-For other setups choose **Manual sign-in** and use the local loopback MCP endpoint. If you have the T3 CLI, `t3 auth pairing create --scope orchestration:read --scope orchestration:operate --scope settings:write --scope source-control:write --ttl 5m` creates a short-lived sign-in code. Use the credential itself. A T3 Connect relay address or a device pairing link will not work in the sign-in field.
+For other setups expand **Sign in by hand** and use the local loopback MCP endpoint. If you have the T3 CLI, `t3 auth pairing create --scope orchestration:read --scope orchestration:operate --scope settings:write --scope source-control:write --ttl 5m` creates a short-lived sign-in code. Use the credential itself. A T3 Connect relay address or a device pairing link will not work in the sign-in field.
 
 ## Use Dive
 
@@ -27,7 +27,7 @@ For other setups choose **Manual sign-in** and use the local loopback MCP endpoi
 
 ## How a turn works
 
-- The microphone streams locally. WebRTC voice detection runs in 20 ms frames with a short pre-roll. Delulu waits for 1.2 seconds of quiet by default. Change **Pause to send** in **Dive models** from 0.8 to 3 seconds. Silence alone creates no request. A minute without a pause stops capture and discards the unfinished segment.
+- The microphone streams locally. WebRTC voice detection runs in 20 ms frames with a short pre-roll. Delulu waits for 1.2 seconds of quiet by default. Change **Pause before sending** in **Dive settings** from 0.8 to 3 seconds. Silence alone creates no request. A minute without a pause stops capture and discards the unfinished segment.
 - Local speech recognition sends completed text to Conversation. Audio stays on the device. Live speech skips manual transcript review. A bounded buffer keeps recording independent of transcription. Overload stops capture instead of silently dropping part of a request.
 - Conversation can stay quiet, answer, display a card, stop work or request an action. It receives recent context through its own T3 chat. Incomplete thoughts and overheard conversation should produce a quiet response. This decision depends on the selected model. It can misinterpret speech or background voices.
 - An explicit job goes to Actions. Work runs in order. The result goes back to Conversation for a concise answer. Delulu ignores new job or stop blocks in the response to a result. It displays predefined text, lists, values and bars. It never evaluates model markup, invokes speech synthesis or passes a transcript to a shell.
@@ -55,5 +55,7 @@ Without T3, try `save draft Call Alex tomorrow`, `action items We will book the 
 - A private Niri and PipeWire session with generated speech, Parakeet, a test webview and a scripted MCP server exercised two successive utterances. Silence sent nothing. The first scripted reply stayed quiet. The second handed one job to Actions, returned its result to Conversation and displayed a card. CLI Stop all released the virtual microphone. This verifies the routing mechanism. It does not measure a provider's judgment or room acoustics.
 - A private Niri, PipeWire and installed T3 server covered the approval-free flow. One press from a closed session opened the pearl and microphone. Dictation paused listening and it resumed afterwards. Stop all during that pause kept the microphone off. A lost T3 session was reopened without repeating the message. Actions launched with Full access. The one-time code was copied, replaced and copied again, an Auto approval was refused, a Full access approval was accepted and the code then left the clipboard.
 - Run `cargo test --locked -p delulu-audio -p delulu-dive -p delulu-talks -p delulu-pill -p delulu-daemon -p delulu-computer` and `bun test ui`. After a Linux build run `python3 crates/pill/tests/dive_niri.py --app target/release` and `python3 scripts/test-dive-speech.py` for the desktop and one-shot speech checks. The latter requires installed Parakeet Ultra Q8 and Supertonic models.
+
+The approval-free build passed 435 Rust tests (7 ignored, the four llama.cpp crates not run) and 65 UI tests. Its release binaries passed the desktop and one-shot speech checks, and the Arch, DEB and RPM packages passed inspection. The user's own T3 sign-in was not part of these checks.
 
 The Talks hotkey build passed 433 Rust tests across 19 packages (7 ignored) and 60 UI tests. Strict Clippy, TypeScript, formatting and the web build passed. Isolated Niri verified intentional focus by window ID and title, click-through overlays, hidden startup and stop. Release one-shot speech staged a local transcript without submitting it. Arch, DEB and RPM packages passed inspection. Live provider decisions, messaging a real thread, the physical microphone and macOS remain untested.

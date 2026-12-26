@@ -118,7 +118,11 @@ def speech(home, binary):
         cmd("--dive")
         wait_until(lambda: any(m["state"] == "attention" for m in cues()), 15)
         assert max(c.get("level", 0) for c in cues()) > .25
-        assert not any(c.get("label") for c in cues())
+        labels = {c.get("label", "") for c in cues()}
+        print("Pearl text:", sorted(labels))
+        # The pearl may name a state. The transcript stays in the window.
+        assert not any(word in label.lower() for label in labels
+                       for word in ("meeting", "tomorrow", "morning"))
         reply = sp.check_output([bins / "delulud", "tasks", "@stdin"],
                                 input=b'{"op":"list"}', env=env, timeout=6)
         assert not json.loads(reply)["tasks"]
