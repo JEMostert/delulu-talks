@@ -4,7 +4,7 @@ mod auth;
 pub mod prompt;
 mod reply;
 mod t3;
-pub use auth::{connect, discover, local_endpoint, resume};
+pub use auth::{connect, connect_with, discover, local_endpoint, resume, runtime, Runtime};
 pub use reply::{Card, Reply};
 pub use t3::{Choice, Client, Fault, Launch, Provider, Run, Update};
 

@@ -295,7 +295,8 @@ export type DiveRequest =
         | "forget"
         | "disconnect";
     }
-  | { op: "connect"; url: string }
+  | { op: "connect"; url: string; assisted: boolean; remember: boolean }
+  | { op: "retry" }
   | { op: "options"; captions: boolean }
   | { op: "configure"; profile: DiveProfile }
   | { op: "send"; text: string; local: boolean };
@@ -318,6 +319,12 @@ export type DiveSnapshot = {
   error: string;
   t3: boolean;
   connecting: boolean;
+  assisted: boolean;
+  approvalSeconds: number | null;
+  remembered: boolean;
+  restoring: boolean;
+  keyring: boolean;
+  allowAutomatic: boolean;
   endpoint: string;
   main: string | null;
   companion: string | null;

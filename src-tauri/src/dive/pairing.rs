@@ -1,0 +1,439 @@
+//! Only assist the local server identified by T3's runtime. Neither the
+//! one-time credential nor the bearer token crosses the webview boundary.
+use super::*;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tokio::{
+    io::AsyncWriteExt,
+    process::{Child, Command},
+    time::timeout,
+};
+use uuid::Uuid;
+
+const COPY: &str = "/usr/bin/wl-copy";
+const KEYRING: &str = "/usr/bin/secret-tool";
+const MANUAL: &str = "Could not prepare a code. Open T3 Code, then retry or use manual sign-in.";
+
+struct Local {
+    directory: PathBuf,
+    executable: PathBuf,
+    environment: String,
+}
+
+fn local(url: &str) -> Option<Local> {
+    let runtime = delulu_dive::runtime()?;
+    if runtime.endpoint != url || !cfg!(target_os = "linux") {
+        return None;
+    }
+    let exe = std::fs::read_link(format!("/proc/{}/exe", runtime.pid?)).ok()?;
+    let path = exe.to_str()?;
+    // The running Electron executable can be unlinked during a package update.
+    let executable = PathBuf::from(path.strip_suffix(" (deleted)").unwrap_or(path));
+    if !matches!(
+        executable.to_str()?,
+        "/opt/t3code-nightly-bin/t3code" | "/opt/t3code-bin/t3code"
+    ) || !executable.is_file()
+        || !executable.parent()?.join("resources/app.asar").is_file()
+    {
+        return None;
+    }
+    let environment =
+        std::fs::read_to_string(runtime.directory.join("userdata/environment-id")).ok()?;
+    Some(Local {
+        directory: runtime.directory,
+        executable,
+        environment: Uuid::parse_str(environment.trim()).ok()?.to_string(),
+    })
+}
+
+impl Local {
+    fn cli(&self, op: &str) -> Command {
+        let mut cmd = Command::new(&self.executable);
+        cmd.env("ELECTRON_RUN_AS_NODE", "1")
+            .env("T3CODE_HOME", &self.directory)
+            .arg(
+                self.executable
+                    .parent()
+                    .unwrap()
+                    .join("resources/app.asar/apps/server/dist/bin.mjs"),
+            )
+            .args(["auth", "pairing", op, "--base-dir"])
+            .arg(&self.directory)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        cmd
+    }
+}
+
+struct Pairing {
+    server: Local,
+    id: String,
+    clipboard: Option<Child>,
+}
+
+impl Drop for Pairing {
+    fn drop(&mut self) {
+        // Release only our selection. Never clear a newer copy from another app.
+        self.clipboard.take();
+        let mut cmd = self.server.cli("revoke");
+        cmd.arg(&self.id).stdout(Stdio::null());
+        tokio::spawn(async move {
+            let _ = timeout(Duration::from_secs(8), cmd.status()).await;
+        });
+    }
+}
+
+async fn copy_code(url: &str) -> Result<Pairing> {
+    let server = local(url).ok_or(MANUAL)?;
+    let output = timeout(
+        Duration::from_secs(10),
+        server
+            .cli("create")
+            .args([
+                "--scope",
+                "orchestration:read",
+                "--scope",
+                "orchestration:operate",
+                "--label",
+                "Delulu",
+                "--ttl",
+                "5m",
+                "--json",
+            ])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok())
+    .filter(|out| out.status.success())
+    .ok_or(MANUAL)?;
+    #[derive(Deserialize)]
+    struct Code {
+        id: String,
+        credential: String,
+        scopes: Vec<String>,
+    }
+    let code: Code = serde_json::from_slice(&output.stdout).map_err(|_| MANUAL)?;
+    let mut pairing = Pairing {
+        server,
+        id: code.id,
+        clipboard: None,
+    };
+    if code.credential.is_empty()
+        || code.scopes.len() != 2
+        || !["orchestration:read", "orchestration:operate"]
+            .iter()
+            .all(|scope| code.scopes.iter().any(|s| s == scope))
+    {
+        return Err(MANUAL.into());
+    }
+    let mut child = Command::new(COPY)
+        .args(["--sensitive", "--foreground", "--type", "text/plain"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| MANUAL)?;
+    child
+        .stdin
+        .take()
+        .ok_or(MANUAL)?
+        .write_all(code.credential.as_bytes())
+        .await
+        .map_err(|_| MANUAL)?;
+    sleep(Duration::from_millis(120)).await;
+    if child.try_wait().map_err(|_| MANUAL)?.is_some() {
+        return Err("Could not copy a sign-in code. Use manual sign-in.".into());
+    }
+    pairing.clipboard = Some(child);
+    Ok(pairing)
+}
+
+// The preferences file binds a random keyring entry to a particular T3
+// installation and endpoint. It never contains an OAuth credential.
+#[derive(Clone, Deserialize, Serialize)]
+struct Binding {
+    endpoint: String,
+    environment: String,
+    id: Uuid,
+}
+
+fn path() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("delulu-talks/dive-connection.json"))
+}
+
+impl Binding {
+    fn read() -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(path()?).ok()?).ok()
+    }
+    fn matches(&self, url: &str, server: &Local) -> bool {
+        self.endpoint == url && self.environment == server.environment
+    }
+    fn publish(&self) -> Option<()> {
+        let dest = path()?;
+        let dir = dest.parent()?;
+        std::fs::create_dir_all(dir).ok()?;
+        let file = tempfile::NamedTempFile::new_in(dir).ok()?;
+        serde_json::to_writer(&file, self).ok()?;
+        file.persist(dest).ok()?;
+        Some(())
+    }
+    async fn secret(&self, op: &str, input: Option<&str>) -> Option<String> {
+        let mut cmd = Command::new(KEYRING);
+        if op == "store" {
+            cmd.args(["store", "--label=Delulu Dive · T3 Code"]);
+        } else {
+            cmd.arg(op);
+        }
+        let mut child = cmd
+            .args([
+                "application",
+                "delulu-dive",
+                "connection",
+                &self.id.to_string(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .ok()?;
+        if let Some(token) = input {
+            child.stdin.take()?.write_all(token.as_bytes()).await.ok()?;
+        }
+        let out = timeout(Duration::from_secs(8), child.wait_with_output())
+            .await
+            .ok()?
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+    fn clear(self) {
+        tokio::spawn(async move {
+            self.secret("clear", None).await;
+        });
+    }
+}
+
+pub(super) fn forget() -> Result<()> {
+    if let Some(binding) = Binding::read() {
+        std::fs::remove_file(path().unwrap())
+            .map_err(|_| "Could not remove the saved connection.")?;
+        binding.clear();
+    }
+    Ok(())
+}
+
+pub(super) fn discover(d: &Dive) {
+    let mut s = d.lock();
+    if s.auth.is_some() || s.t3.is_some() {
+        return;
+    }
+    let url = delulu_dive::discover().unwrap_or_default();
+    let server = local(&url);
+    s.view.endpoint = url.clone();
+    s.view.assisted = server.is_some()
+        && Path::new(COPY).is_file()
+        && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    s.view.keyring = server.is_some() && Path::new(KEYRING).is_file();
+    let saved = Binding::read();
+    s.view.remembered = saved
+        .as_ref()
+        .zip(server.as_ref())
+        .is_some_and(|(b, l)| b.matches(&url, l));
+    if s.view.remembered && !s.tried_restore {
+        begin(d, &mut s, url, false, true, saved);
+    }
+}
+
+pub(super) fn connect(d: &Dive, url: String, assisted: bool, remember: bool) -> Result<()> {
+    let mut s = d.lock();
+    if s.t3.is_some() || s.auth.is_some() {
+        return Err("Disconnect before connecting again.".into());
+    }
+    let url = delulu_dive::local_endpoint(&url)?;
+    if (assisted || remember) && local(&url).is_none() {
+        return Err("T3 Code changed. Reopen Connect T3 to try again.".into());
+    }
+    forget()?;
+    s.view.remembered = false;
+    begin(d, &mut s, url, assisted, remember, None);
+    Ok(())
+}
+
+fn current(s: &State) -> bool {
+    s.auth
+        .as_ref()
+        .is_some_and(|handle| handle.id() == tokio::task::id())
+}
+
+// An interrupted sign-in must not leave a usable token in the keyring.
+#[derive(Default)]
+struct Pending {
+    binding: Option<Binding>,
+    client: Option<Arc<Client>>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(b) = self.binding.take() {
+            b.clear();
+        }
+        if let Some(client) = self.client.take() {
+            tokio::spawn(async move {
+                client.revoke().await;
+            });
+        }
+    }
+}
+
+fn begin(
+    d: &Dive,
+    s: &mut State,
+    url: String,
+    assisted: bool,
+    remember: bool,
+    saved: Option<Binding>,
+) {
+    s.tried_restore = true;
+    s.view.error.clear();
+    s.view.endpoint = url.clone();
+    s.view.connecting = true;
+    s.view.restoring = saved.is_some();
+    s.approval_started = None;
+    let d = d.clone();
+    s.auth = Some(
+        tokio::spawn(async move {
+            let mut pending = Pending::default();
+            let result = async {
+                let client = if let Some(binding) = &saved {
+                    let token = binding
+                        .secret("lookup", None)
+                        .await
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Unlock your keyring and retry, or sign in again.")?;
+                    if !local(&url).is_some_and(|l| binding.matches(&url, &l)) {
+                        return Err(MANUAL.to_string());
+                    }
+                    delulu_dive::resume(&url, token).await?
+                } else {
+                    delulu_dive::connect_with(&url, |link| async {
+                        let guard = if assisted {
+                            Some(copy_code(&url).await?)
+                        } else {
+                            None
+                        };
+                        {
+                            let mut state = d.lock();
+                            if !current(&state) {
+                                return Err("Connection cancelled.".into());
+                            }
+                            state.approval_started = Some(Instant::now());
+                        }
+                        tauri_plugin_opener::open_url(link, None::<&str>)
+                            .map_err(|_| "Could not open T3 authorization in the browser.")?;
+                        Ok(guard)
+                    })
+                    .await?
+                };
+                let client = Arc::new(client);
+                if saved.is_none() {
+                    pending.client = Some(client.clone());
+                }
+                let (providers, automatic) = client.catalog().await?;
+                if providers.is_empty() {
+                    return Err(
+                        "No models available. Enable a provider in T3 and reconnect.".into(),
+                    );
+                }
+                let mut profile = threads::load(&url, &providers);
+                if let Some(p) = &mut profile {
+                    p.automatic &= automatic;
+                }
+                let mut binding = saved;
+                if remember && binding.is_none() {
+                    if let Some(server) = local(&url) {
+                        let b = Binding {
+                            endpoint: url,
+                            environment: server.environment,
+                            id: Uuid::new_v4(),
+                        };
+                        pending.binding = Some(b.clone());
+                        if b.secret("store", Some(client.token())).await.is_some() {
+                            binding = Some(b);
+                        }
+                    }
+                }
+                Ok((client, providers, automatic, profile, binding))
+            }
+            .await;
+            let mut s = d.lock();
+            if !current(&s) {
+                return;
+            }
+            s.auth = None;
+            s.view.connecting = false;
+            s.approval_started = None;
+            let restored = std::mem::take(&mut s.view.restoring);
+            match result {
+                Ok((client, providers, automatic, profile, binding)) => {
+                    s.view.remembered = binding.is_some_and(|b| {
+                        if restored || b.publish().is_some() {
+                            pending.binding = None;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    s.view.captions = true;
+                    s.view.providers = providers;
+                    s.view.allow_automatic = automatic;
+                    s.view.profile = profile;
+                    pending.client = None;
+                    s.t3 = Some(client);
+                    s.view.t3 = true;
+                }
+                Err(e) => s.view.error = e,
+            }
+        })
+        .abort_handle(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_sign_in_is_bound_to_both_server_and_local_address() {
+        let binding = Binding {
+            endpoint: "http://127.0.0.1:3773/mcp".into(),
+            environment: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
+        };
+        let mut server = Local {
+            directory: PathBuf::new(),
+            executable: PathBuf::new(),
+            environment: binding.environment.clone(),
+        };
+        assert!(binding.matches(&binding.endpoint, &server));
+        assert!(!binding.matches("http://127.0.0.1:3774/mcp", &server));
+        server.environment = Uuid::new_v4().to_string();
+        assert!(!binding.matches(&binding.endpoint, &server));
+    }
+
+    #[test]
+    fn supervised_grant_cannot_be_upgraded_by_a_webview_request() {
+        let d = Dive::default();
+        let profile = Profile {
+            automatic: true,
+            ..Default::default()
+        };
+        assert!(threads::configure(&d, profile)
+            .unwrap_err()
+            .contains("Auto"));
+        assert!(d.lock().view.profile.is_none());
+    }
+}

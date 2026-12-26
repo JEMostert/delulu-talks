@@ -287,7 +287,7 @@
   justify-self: start;
 }
 .dive-composer textarea,
-.dive-dialog input {
+.dive-dialog input[type="url"] {
   display: block;
   width: 100%;
   border-radius: var(--r-control);
@@ -333,7 +333,7 @@
 .dive-dialog label {
   font-weight: 600;
 }
-.dive-dialog input {
+.dive-dialog input[type="url"] {
   margin-top: 6px;
   font-weight: 400;
 }
@@ -432,4 +432,24 @@
   .dive-voice .work-actions {
     margin-block: 12px 18px;
   }
+}
+.dive-dialog .dive-steps {
+  list-style: decimal;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 18px 14px 36px;
+  background: var(--accent-soft);
+  border-radius: var(--r-control);
+  line-height: 1.45;
+}
+.dive-dialog .dive-remember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dive-dialog .dive-remember input {
+  flex: none;
+  margin: 0;
 }

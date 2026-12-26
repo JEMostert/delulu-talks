@@ -11,7 +11,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const INVALID: &str = "Use the local T3 URL, for example http://127.0.0.1:3773/mcp.";
+const INVALID: &str =
+    "Use the local T3 MCP address on this computer. Relay and pairing links cannot be used here.";
 const BAD_SERVER: &str = "T3 did not advertise a compatible local OAuth service.";
 const DENIED: &str = "T3 authorization was declined or expired. Connect again.";
 
@@ -121,12 +122,26 @@ fn http() -> Result<reqwest::Client> {
 
 /// The address of the T3 server on this computer, from its own runtime file.
 pub fn discover() -> Option<String> {
+    Some(runtime()?.endpoint)
+}
+
+pub struct Runtime {
+    pub endpoint: String,
+    pub directory: PathBuf,
+    pub pid: Option<u32>,
+}
+
+pub fn runtime() -> Option<Runtime> {
     let base = std::env::var_os("T3CODE_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".t3")))?;
     let bytes = std::fs::read(base.join("userdata/server-runtime.json")).ok()?;
     let v: Value = serde_json::from_slice(&bytes).ok()?;
-    local_endpoint(&format!("{}/mcp", v["origin"].as_str()?)).ok()
+    Some(Runtime {
+        endpoint: local_endpoint(&format!("{}/mcp", v["origin"].as_str()?)).ok()?,
+        directory: base,
+        pid: v["pid"].as_u64().and_then(|n| n.try_into().ok()),
+    })
 }
 
 /// Reopen an approved connection. Never opens a browser.
@@ -139,6 +154,14 @@ pub async fn resume(input: &str, token: String) -> std::result::Result<Client, F
 /// Interactive authorization code flow with PKCE. The caller opens the
 /// system browser only after validating both metadata documents.
 pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Client> {
+    connect_with(input, |url| std::future::ready(open(&url))).await
+}
+
+/// Keep the caller's short-lived pairing resources alive only until the redirect.
+pub async fn connect_with<G, F: std::future::Future<Output = Result<G>>>(
+    input: &str,
+    open: impl FnOnce(String) -> F,
+) -> Result<Client> {
     let url = endpoint(input)?;
     let http = http()?;
     let issuer = url.origin().ascii_serialization();
@@ -199,13 +222,14 @@ pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Resu
             ("code_challenge", challenge.as_str()),
             ("scope", "orchestration:read orchestration:operate"),
         ]);
-    open(authorize.as_str())?;
+    let guard = open(authorize.into()).await?;
     let code = timeout(
-        Duration::from_secs(180),
+        Duration::from_secs(300),
         wait_redirect(listener, &state, &issuer),
     )
     .await
     .map_err(|_| DENIED)??;
+    drop(guard);
     let body = Url::parse("http://127.0.0.1")
         .unwrap()
         .query_pairs_mut()
@@ -225,12 +249,42 @@ pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Resu
             .body(body),
     )
     .await?;
-    Ok(Client::initialize(http, url, field(&credentials, "access_token")?.to_owned()).await?)
+    let client =
+        Client::initialize(http, url, field(&credentials, "access_token")?.to_owned()).await?;
+    if !can_operate(&credentials) {
+        client.revoke().await;
+        return Err("Read only cannot start Dive conversations. Connect again and choose Supervised or Auto.".into());
+    }
+    Ok(client)
+}
+
+fn can_operate(credentials: &Value) -> bool {
+    // OAuth permits omission only when the granted scope matches the request.
+    credentials.get("scope").is_none_or(|v| {
+        v.as_str().is_some_and(|s| {
+            ["orchestration:read", "orchestration:operate"]
+                .iter()
+                .all(|scope| s.split_ascii_whitespace().any(|grant| grant == *scope))
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_only_or_malformed_grants_are_rejected() {
+        for scope in [
+            json!("orchestration:read"),
+            json!("orchestration:read orchestration:operate-other"),
+            json!(null),
+        ] {
+            assert!(!can_operate(&json!({"scope": scope})));
+        }
+        assert!(can_operate(
+            &json!({"scope": "orchestration:operate orchestration:read"})
+        ));
+    }
     #[test]
     fn no_remote_server_or_credentials() {
         for u in [

@@ -239,9 +239,12 @@ impl Client {
     }
 
     /// Providers the user has set up in T3, in T3's order.
-    pub async fn models(&self) -> Result<Vec<Provider>> {
+    pub async fn catalog(&self) -> Result<(Vec<Provider>, bool)> {
         let v = self.call("orchestrator_capabilities", json!({})).await?;
-        Ok(providers(&v))
+        Ok((
+            providers(&v),
+            matches!(v["runtimeMode"].as_str(), Some("auto" | "full-access")),
+        ))
     }
 
     /// `request` identifies this message. Repeating it after a lost reply

@@ -303,8 +303,13 @@ function Choices({
   return (
     <>
       <p>
-        Delulu sends text to your T3 providers. Conversation writes short
-        replies and cards. Actions uses tools and returns results here.
+        <strong>
+          {session.remembered
+            ? "Sign-in saved in your keyring."
+            : "Signed in for this session only."}
+        </strong>{" "}
+        Conversation turns your words into short cards. Actions uses tools. Both
+        send text to your T3 providers.
       </p>
       <ModelPicker
         label="Conversation"
@@ -328,7 +333,9 @@ function Choices({
             }
           >
             <option value="ask">With T3 approvals</option>
-            <option value="auto">Automatic</option>
+            <option value="auto" disabled={!session.allowAutomatic}>
+              Automatic{session.allowAutomatic ? "" : " · requires Auto"}
+            </option>
           </select>
         </label>
         <label>
@@ -390,17 +397,41 @@ function Connection({
   close,
 }: SessionProps & { close: () => void }) {
   const { act, pending, error } = state.dive;
-  const [url, setUrl] = useState(session.endpoint);
+  const [manual, setManual] = useState(false);
+  const [address, setAddress] = useState<string>();
+  const [remember, setRemember] = useState(true);
+  const assisted = session.assisted && !manual;
+  const url = assisted
+    ? session.endpoint
+    : (address ?? session.endpoint).trim();
+  const canSave = session.keyring && url === session.endpoint;
+  const instructions = (
+    <ol className="dive-steps">
+      <li>
+        Paste the one-time code into <strong>Sign-in code</strong> in your
+        browser.
+      </li>
+      <li>
+        Choose <strong>Supervised</strong> to review actions or{" "}
+        <strong>Auto</strong> for automatic actions. Approve Delulu.
+      </li>
+      <li>Return here to choose your two models.</li>
+    </ol>
+  );
   return (
     <Modal title={session.t3 ? "Dive models" : "Connect T3 Code"} close={close}>
       {session.t3 ? (
         <Choices session={session} state={state} close={close} />
       ) : session.connecting ? (
         <>
-          <p>
-            Approve Delulu in your browser, then return here to choose both
-            models.
+          <p role="status">
+            {session.restoring
+              ? "Restoring your saved sign-in…"
+              : session.approvalSeconds != null
+                ? `Waiting for T3 approval · ${Math.floor(session.approvalSeconds / 60)}:${String(session.approvalSeconds % 60).padStart(2, "0")} left`
+                : "Opening T3 Code…"}
           </p>
+          {!session.restoring && instructions}
           <button
             className="button"
             onClick={() => void act({ op: "disconnect" })}
@@ -410,29 +441,86 @@ function Connection({
         </>
       ) : (
         <>
-          <p>
-            Allow Delulu to read and operate T3 Code on this computer. Your
-            approval stays in memory until you quit or disconnect. Connecting
-            turns on silent desktop replies.
-          </p>
-          <label>
-            Local MCP address
-            <input
-              type="url"
-              spellCheck={false}
-              value={url}
-              placeholder="http://127.0.0.1:PORT/mcp"
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
-          <p>Find this address in T3’s Sharing &amp; access settings.</p>
+          {session.remembered && (
+            <button
+              className="button"
+              onClick={() => void act({ op: "retry" })}
+            >
+              Retry saved sign-in
+            </button>
+          )}
+          {assisted ? (
+            <p>
+              <strong>T3 Code detected.</strong> Delulu will replace your
+              clipboard with a private five-minute code.
+            </p>
+          ) : (
+            <>
+              {!session.endpoint && (
+                <p role="status">
+                  Open T3 Code on this computer to connect automatically.
+                </p>
+              )}
+              <label>
+                Local MCP address
+                <input
+                  type="url"
+                  spellCheck={false}
+                  value={address ?? session.endpoint}
+                  placeholder="http://127.0.0.1:PORT/mcp"
+                  onChange={(e) => setAddress(e.target.value)}
+                />
+              </label>
+              <p>
+                Use a local address. Relay and pairing links won’t work here.
+                Get a fresh code with <code>t3 auth pairing create</code> on
+                this computer. Copy just the code.
+              </p>
+            </>
+          )}
+          {instructions}
+          {assisted && (
+            <p>
+              Read only can’t start chats. Full access needs a different code.
+            </p>
+          )}
+          {canSave ? (
+            <label className="dive-remember">
+              Remember sign-in in my keyring
+              <input
+                className="switch"
+                type="checkbox"
+                role="switch"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+            </label>
+          ) : (
+            <p>Sign-in lasts until you quit Delulu.</p>
+          )}
           <div className="work-actions">
+            {session.assisted && (
+              <button
+                className="button small"
+                onClick={() => setManual(!manual)}
+              >
+                {manual ? "Use detected T3" : "Manual sign-in"}
+              </button>
+            )}
             <button
               className="button primary"
-              disabled={!url.trim() || !!pending}
-              onClick={() => void act({ op: "connect", url: url.trim() })}
+              disabled={!url || !!pending}
+              onClick={() =>
+                void act({
+                  op: "connect",
+                  url,
+                  assisted,
+                  remember: canSave && remember,
+                })
+              }
             >
-              Open approval <Icon name="external" size={16} />
+              {assisted ? "Copy code & open T3" : "Open approval"}{" "}
+              <Icon name="external" size={16} />
             </button>
           </div>
         </>
@@ -659,7 +747,9 @@ export function Dive({ state }: Props) {
               {session.t3
                 ? "Dive models"
                 : session.connecting
-                  ? "Awaiting approval"
+                  ? session.restoring
+                    ? "Reconnecting"
+                    : "Awaiting approval"
                   : "Connect T3"}
             </button>
             {session.active && (

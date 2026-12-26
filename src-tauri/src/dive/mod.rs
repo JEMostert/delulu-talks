@@ -3,6 +3,7 @@
 mod continuous;
 mod local;
 mod media;
+mod pairing;
 mod threads;
 
 use crate::assistant;
@@ -25,15 +26,27 @@ pub(crate) enum Request {
     End,
     Listen,
     Continuous,
-    Configure { profile: Profile },
+    Configure {
+        profile: Profile,
+    },
     Finish,
     Cancel,
     Check,
-    Options { captions: bool },
-    Connect { url: String },
+    Options {
+        captions: bool,
+    },
+    Connect {
+        url: String,
+        assisted: bool,
+        remember: bool,
+    },
+    Retry,
     Disconnect,
     Forget,
-    Send { local: bool, text: String },
+    Send {
+        local: bool,
+        text: String,
+    },
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +86,12 @@ pub(crate) struct Snapshot {
     main_approval: bool,
     companion_approval: bool,
     connecting: bool,
+    assisted: bool,
+    approval_seconds: Option<u64>,
+    keyring: bool,
+    remembered: bool,
+    restoring: bool,
+    allow_automatic: bool,
     t3: bool,
     endpoint: String,
     main: Option<String>,
@@ -91,6 +110,8 @@ struct State {
     transcribing: bool,
     overlay: Option<AbortHandle>,
     auth: Option<AbortHandle>,
+    tried_restore: bool,
+    approval_started: Option<Instant>,
     t3: Option<Arc<Client>>,
     runs: [Option<Run>; 2],
     approvals: [bool; 2],
@@ -133,6 +154,9 @@ impl State {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             phase: self.phase(),
+            approval_seconds: self
+                .approval_started
+                .map(|t| 300u64.saturating_sub(t.elapsed().as_secs())),
             main_approval: self.approvals[0],
             companion_approval: self.approvals[1],
             ..self.view.clone()
@@ -155,6 +179,7 @@ impl State {
         if let Some(task) = self.auth.take() {
             task.abort()
         }
+        self.approval_started = None;
         self.lanes = Default::default();
         self.local = None;
         self.approvals = [false; 2];
@@ -163,6 +188,8 @@ impl State {
         let v = &mut self.view;
         *v = Snapshot {
             t3: self.t3.is_some(),
+            remembered: v.remembered,
+            allow_automatic: v.allow_automatic,
             endpoint: if self.t3.is_some() {
                 std::mem::take(&mut v.endpoint)
             } else {
@@ -281,18 +308,21 @@ async fn start(app: &AppHandle, d: &Dive) -> Result<()> {
 pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
     let d = session(&app);
     match request {
-        Request::Status => {
-            let mut s = d.lock();
-            if s.view.endpoint.is_empty() {
-                s.view.endpoint = delulu_dive::discover().unwrap_or_default();
-            }
+        Request::Status => pairing::discover(&d),
+        Request::Retry => {
+            d.lock().tried_restore = false;
+            pairing::discover(&d);
         }
         Request::Configure { profile } => threads::configure(&d, profile)?,
         Request::Start => start(&app, &d).await?,
         Request::End => end(&app),
         Request::Cancel => preempt(&app),
         Request::Options { captions } => d.lock().view.captions = captions,
-        Request::Connect { url } => threads::connect(&d, url)?,
+        Request::Connect {
+            url,
+            assisted,
+            remember,
+        } => pairing::connect(&d, url, assisted, remember)?,
         Request::Forget => threads::detach(&d, false)?,
         Request::Disconnect => threads::detach(&d, true)?,
         op => {
@@ -355,13 +385,16 @@ pub(crate) fn shortcut(app: &AppHandle, args: &[String]) -> bool {
             if d.lock().listening {
                 return media::finish(&app, &d, epoch).await;
             }
+            if continuous {
+                pairing::discover(&d);
+            }
             for _ in 0..50 {
                 let ready = {
                     let s = d.lock();
                     if !s.live(epoch) {
                         return Ok(());
                     }
-                    s.view.overlay
+                    s.view.overlay && !(continuous && s.view.restoring)
                 };
                 if ready {
                     break;

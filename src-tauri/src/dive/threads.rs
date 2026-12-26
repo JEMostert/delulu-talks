@@ -1,65 +1,5 @@
 use super::*;
 use delulu_dive::{prompt, Launch, Reply, Update};
-use tauri_plugin_opener::open_url;
-
-pub(super) fn connect(d: &Dive, url: String) -> Result<()> {
-    let mut s = d.lock();
-    if s.t3.is_some() || s.auth.is_some() {
-        return Err("Disconnect before connecting again.".into());
-    }
-    let url = delulu_dive::local_endpoint(&url)?;
-    s.view.error.clear();
-    s.view.endpoint = url.clone();
-    s.view.connecting = true;
-    let d = d.clone();
-    s.auth = Some(
-        tokio::spawn(async move {
-            let result = delulu_dive::connect(&url, |link| {
-                open_url(link, None::<&str>)
-                    .map_err(|_| "Could not open T3 authorization in the browser.".into())
-            })
-            .await;
-            let result = async {
-                let client = result?;
-                let providers = client.models().await?;
-                if providers.is_empty() {
-                    return Err(
-                        "No models are available. Enable a provider in T3 and reconnect."
-                            .to_string(),
-                    );
-                }
-                let saved = load(&url, &providers);
-                Ok((client, providers, saved))
-            }
-            .await;
-            let mut s = d.lock();
-            if !s
-                .auth
-                .as_ref()
-                .is_some_and(|handle| handle.id() == tokio::task::id())
-            {
-                return;
-            }
-            s.auth = None;
-            s.view.connecting = false;
-            match result {
-                Ok((client, providers, profile)) => {
-                    s.view.captions = true;
-                    s.view.providers = providers;
-                    s.view.profile = profile;
-                    s.t3 = Some(Arc::new(client));
-                    s.view.t3 = true;
-                }
-                Err(e) => {
-                    s.view.endpoint.clear();
-                    s.view.error = e
-                }
-            }
-        })
-        .abort_handle(),
-    );
-    Ok(())
-}
 
 pub(super) fn detach(d: &Dive, disconnect: bool) -> Result<()> {
     let mut s = d.lock();
@@ -72,6 +12,13 @@ pub(super) fn detach(d: &Dive, disconnect: bool) -> Result<()> {
     s.last_answer = None;
     s.view.error.clear();
     if disconnect {
+        if !s.view.restoring {
+            pairing::forget()?;
+            s.view.remembered = false;
+        }
+        s.view.restoring = false;
+        s.approval_started = None;
+        s.view.allow_automatic = false;
         if let Some(task) = s.auth.take() {
             task.abort()
         }
@@ -135,7 +82,7 @@ fn path() -> Option<std::path::PathBuf> {
     Some(dirs::config_dir()?.join("delulu-talks/dive-models.json"))
 }
 
-fn load(url: &str, providers: &[Provider]) -> Option<Profile> {
+pub(super) fn load(url: &str, providers: &[Provider]) -> Option<Profile> {
     let (endpoint, profile): (String, Profile) =
         serde_json::from_slice(&std::fs::read(path()?).ok()?).ok()?;
     (endpoint == url && valid(&profile, providers)).then_some(profile)
@@ -145,6 +92,9 @@ pub(super) fn configure(d: &Dive, profile: Profile) -> Result<()> {
     let mut s = d.lock();
     if occupied(&s) {
         return Err("Stop listening and wait for the reply before changing models.".into());
+    }
+    if profile.automatic && !s.view.allow_automatic {
+        return Err("Connect with Auto in T3 to enable automatic actions.".into());
     }
     if !s.view.t3 || !valid(&profile, &s.view.providers) {
         return Err("Choose both models from the connected T3 server.".into());
