@@ -14,7 +14,11 @@ export function useDive(
   const [pending, setPending] = useState<ipc.DiveRequest["op"]>();
   const [failure, setFailure] = useState("");
   const [offline, setOffline] = useState("");
+  const [dismissed, setDismissed] = useState("");
   const [revision, refresh] = useState(0);
+  const written = useRef("");
+  written.current = draft;
+  const wasActive = useRef(false);
   const transcript = useRef("");
   const generation = useRef(0);
   const acting = useRef(false);
@@ -24,13 +28,18 @@ export function useDive(
     setSnapshot((prev) =>
       prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
     );
-    if (!next.active) setDraft("");
-    else if (next.transcript && next.transcript !== transcript.current) {
+    // You can type before a session starts, so only its end clears the draft.
+    if (!next.active) {
+      if (wasActive.current) setDraft("");
+    } else if (next.transcript && next.transcript !== transcript.current) {
       setDraft((text) =>
         [text.trimEnd(), next.transcript].filter(Boolean).join("\n"),
       );
     }
+    wasActive.current = next.active;
     transcript.current = next.transcript;
+    // A dismissed error may return once it has cleared.
+    setDismissed((text) => (text === next.error ? text : ""));
     setOffline("");
   }, []);
 
@@ -82,10 +91,16 @@ export function useDive(
       ++generation.current;
       setPending(request.op);
       setFailure("");
+      setDismissed("");
+      const sent = written.current;
       try {
         const next = await ipc.dive(request);
         update(next);
-        if (request.op === "send" && !next.error) setDraft("");
+        // Keep anything typed while the message was on its way.
+        if (request.op === "send" && !next.error)
+          setDraft((text) =>
+            text.startsWith(sent) ? text.slice(sent.length).trimStart() : text,
+          );
         return next;
       } catch (e) {
         setFailure(String(e));
@@ -131,6 +146,12 @@ export function useDive(
     };
   }, [inWindow, pending, visible, act]);
 
+  const reported = snapshot?.error === dismissed ? "" : snapshot?.error;
+  const dismiss = useCallback(() => {
+    setFailure("");
+    setDismissed(snapshot?.error ?? "");
+  }, [snapshot?.error]);
+
   return {
     snapshot,
     draft,
@@ -138,6 +159,7 @@ export function useDive(
     act,
     pending,
     offline,
-    error: offline || failure || snapshot?.error,
+    error: offline || failure || reported,
+    dismiss,
   };
 }
