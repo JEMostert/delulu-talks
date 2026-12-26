@@ -3,6 +3,7 @@
 //! whisper.cpp, Parakeet Ultra through transcribe.cpp) run in `delulu-engine stt`, a process
 //! of its own (crates/engine), so this crate links no ggml.
 use std::path::Path;
+use std::sync::LazyLock;
 
 mod prompt;
 pub use prompt::{flipped, Prompt};
@@ -242,29 +243,43 @@ pub fn guess_language(text: &str) -> Option<&'static str> {
             .find(|(l, _)| *l == lang)
             .map(|(_, code)| *code)
     };
-    let guess = whatlang::Detector::with_allowlist(PARAKEET_LANGUAGES.map(|(l, _)| l).to_vec())
-        .detect(text);
+    // Only the language lists are shared. The detectors retain no transcript.
+    static ALL: LazyLock<whatlang::Detector> = LazyLock::new(|| {
+        whatlang::Detector::with_allowlist(PARAKEET_LANGUAGES.map(|(l, _)| l).to_vec())
+    });
+    static FALLBACK: LazyLock<whatlang::Detector> = LazyLock::new(|| {
+        whatlang::Detector::with_allowlist(vec![whatlang::Lang::Nld, whatlang::Lang::Eng])
+    });
+    let guess = ALL.detect(text);
     if let Some(info) = &guess {
         if info.is_reliable() && !matches!(info.lang(), whatlang::Lang::Nld | whatlang::Lang::Eng) {
             return code(info.lang());
         }
     }
-    let words: Vec<String> = text
+    let (mut dutch, mut english) = (0usize, 0usize);
+    for word in text
         .split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let hits = |list: &[&str]| words.iter().filter(|w| list.contains(&w.as_str())).count();
-    let (dutch, english) = (hits(DUTCH_WORDS), hits(ENGLISH_WORDS));
+    {
+        // Borrow the common lowercase case, and preserve Unicode lowercasing
+        // for the rest. No need to collect every word to count both lists.
+        let lower;
+        let word = if word.bytes().all(|b| b.is_ascii_lowercase()) {
+            word
+        } else {
+            lower = word.to_lowercase();
+            &lower
+        };
+        dutch += usize::from(DUTCH_WORDS.contains(&word));
+        english += usize::from(ENGLISH_WORDS.contains(&word));
+    }
     if dutch != english {
         return Some(if dutch > english { "nl" } else { "en" });
     }
     // An unsure guess on a few words is often far off ("New loan." as Hungarian).
     match guess {
         Some(info) if info.is_reliable() => code(info.lang()),
-        _ => whatlang::Detector::with_allowlist(vec![whatlang::Lang::Nld, whatlang::Lang::Eng])
-            .detect(text)
-            .and_then(|info| code(info.lang())),
+        _ => FALLBACK.detect(text).and_then(|info| code(info.lang())),
     }
 }
 
@@ -313,5 +328,7 @@ mod tests {
             Some("de")
         );
         assert_eq!(guess_language("42"), None);
+        assert_eq!(guess_language("IK wil ÉÉN kaart."), Some("nl"));
+        assert_eq!(guess_language("PLEASE change my address."), Some("en"));
     }
 }

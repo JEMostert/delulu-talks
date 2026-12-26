@@ -241,12 +241,40 @@ impl Input {
         };
         let Some(samples) = slot.as_mut() else { return };
         let remaining = self.limit - samples.mono.len();
-        for frame in data.chunks_exact(channels).take(remaining) {
-            let value = (frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / channels as f32)
-                .clamp(-1.0, 1.0);
-            samples.mono.push(value);
-            samples.sum += f64::from(value) * f64::from(value);
-            samples.count += 1;
+        // Keep the channel dispatch and meter boundaries out of the sample loop.
+        // The mono buffer was reserved up front. Never allocate in the callback.
+        let mut frames = (data.len() / channels).min(remaining);
+        let mut data = data;
+        while frames > 0 {
+            let count = if samples.mono.is_empty() {
+                1
+            } else {
+                (self.window - samples.count).min(frames)
+            };
+            let (block, rest) = data.split_at(count * channels);
+            data = rest;
+            frames -= count;
+            let start = samples.mono.len();
+            match channels {
+                1 => samples
+                    .mono
+                    .extend(block.iter().map(|s| s.to_sample::<f32>().clamp(-1.0, 1.0))),
+                2 => samples
+                    .mono
+                    .extend(block.as_chunks::<2>().0.iter().map(|p| {
+                        ((p[0].to_sample::<f32>() + p[1].to_sample::<f32>()) * 0.5).clamp(-1.0, 1.0)
+                    })),
+                _ => samples
+                    .mono
+                    .extend(block.chunks_exact(channels).map(|frame| {
+                        (frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / channels as f32)
+                            .clamp(-1.0, 1.0)
+                    })),
+            }
+            for &value in &samples.mono[start..] {
+                samples.sum += f64::from(value) * f64::from(value);
+            }
+            samples.count += count;
             let len = samples.mono.len();
             // The very first frame lights up the meter immediately. Every
             // subsequent entry covers a full 50 ms, across callback boundaries.
@@ -332,7 +360,18 @@ fn record(
     if let Some(error) = input.failure.lock().map_err(stream_error)?.take() {
         return Err(AudioError::Stream(error));
     }
-    let samples = resample(&samples, input.rate)?;
+    finish(samples, input.rate)
+}
+
+fn finish(samples: Vec<f32>, rate: u32) -> Result<Clip, AudioError> {
+    // A native-rate clip is already in its final mono format.
+    let samples = if rate == SAMPLE_RATE {
+        samples
+    } else {
+        resample(&samples, rate)?
+    };
+    // Keep these as independent reductions. Mixing the ordered f64 sum
+    // into the peak loop prevents vectorization of max on optimized builds.
     let rms = rms(&samples);
     let peak = samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
     Ok(Clip { samples, rms, peak })
@@ -408,8 +447,9 @@ fn rms(samples: &[f32]) -> f32 {
     }
 }
 fn resample(input: &[f32], rate: u32) -> Result<Vec<f32>, AudioError> {
-    if input.is_empty() || rate == SAMPLE_RATE {
-        return Ok(input.to_vec());
+    debug_assert_ne!(rate, SAMPLE_RATE);
+    if input.is_empty() {
+        return Ok(Vec::new());
     }
     const BLOCK: usize = 1024;
     let mut r = FftFixedIn::<f32>::new(rate as usize, SAMPLE_RATE as usize, BLOCK, 2, 1)

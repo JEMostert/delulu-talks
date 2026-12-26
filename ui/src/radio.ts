@@ -81,7 +81,7 @@ export function readinessSteps(
       id: "engine",
       label: "Music engine",
       ok: m.engine,
-      help: "The music engine (delulu-engine) is missing from this install. Reinstall Delulu Talks.",
+      help: "The music engine (delulu-engine) is missing from this install. Reinstall Delulu.",
     },
     {
       id: "gpu",
@@ -97,7 +97,7 @@ export function readinessSteps(
       id: "writer",
       label: "Song writer (cleanup model)",
       ok: r.writer,
-      help: "Download the cleanup model at Clean up text, on Dictate.",
+      help: "Download the cleanup model at Clean up text, on Talks.",
     },
     {
       id: "voice",

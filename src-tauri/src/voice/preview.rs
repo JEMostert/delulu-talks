@@ -116,8 +116,7 @@ fn engine(voice: &str, lang: &str) -> Result<Command, String> {
     if !model.installed(&models) {
         return Err("Install the voice model on the Models page.".into());
     }
-    let path =
-        delulu_cleanup::helper_path().ok_or("Voice engine missing. Reinstall Delulu Talks.")?;
+    let path = delulu_cleanup::helper_path().ok_or("Voice engine missing. Reinstall Delulu.")?;
     Ok(engine_command(
         Command::new(path),
         models.join(model.path),

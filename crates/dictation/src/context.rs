@@ -50,15 +50,13 @@ impl Context {
             .is_some_and(|m| m.engine == delulu_stt::EngineKind::Parakeet)
         {
             // Use the same bounded list the vocabulary UI counts as in use.
-            // Deduplicate *inside* the cap. active_terms() compares all pairs
-            // across up to 6,400 terms, even though only the first 100 fit.
-            let enabled: Vec<_> = vocabulary()
-                .shelves
-                .into_iter()
+            // Stop as soon as the prompt is full, without copying all active terms.
+            let shelves = vocabulary().shelves;
+            let enabled = shelves
+                .iter()
                 .filter(|s| s.enabled)
-                .flat_map(|s| s.terms)
-                .collect();
-            let vocabulary = delulu_cleanup::vocabulary_terms(&enabled);
+                .flat_map(|s| s.terms.iter().map(String::as_str));
+            let vocabulary = delulu_cleanup::vocabulary_terms_from(enabled);
             return (!vocabulary.is_empty()).then_some(Prompt {
                 vocabulary,
                 ..Prompt::default()

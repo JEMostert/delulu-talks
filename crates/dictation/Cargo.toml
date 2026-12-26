@@ -2,9 +2,10 @@
 name = "delulu-dictation"
 version.workspace = true
 edition.workspace = true
-description = "The dictation pipeline shared by the Delulu Talks app and daemon: stop path, context, cleanup supervisor and speech engine thread."
+description = "The dictation pipeline shared by the Delulu app and daemon: stop path, context, cleanup supervisor and speech engine thread."
 
 [dependencies]
+bytemuck = "1"
 delulu-cleanup = { path = "../cleanup" }
 delulu-desktop = { path = "../desktop" }
 delulu-models = { path = "../models" }

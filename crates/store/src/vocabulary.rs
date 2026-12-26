@@ -1,6 +1,7 @@
 //! Vocabularies: named shelves of terms the speaker is likely to say, so cleanup can
 //! fix names and jargon that Whisper mishears.
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::StoreError;
 
@@ -284,7 +285,8 @@ impl Vocabulary {
     /// `<` or `>`, or a full shelf, adds none. Returns how many were added.
     pub fn add_terms(&mut self, id: &str, text: &str) -> Result<usize, StoreError> {
         let shelf = self.shelf_mut(id)?;
-        let mut new: Vec<String> = Vec::new();
+        let mut new = Vec::new();
+        let mut seen: HashSet<_> = shelf.terms.iter().map(|t| t.to_lowercase()).collect();
         for term in split_terms(text) {
             if term.chars().count() > MAX_TERM_CHARS {
                 return Err(invalid(format!(
@@ -294,7 +296,7 @@ impl Vocabulary {
             if !safe_term(&term) {
                 return Err(invalid(format!("“{term}” can’t contain < or >.")));
             }
-            if !shelf.terms.iter().chain(&new).any(|t| same(t, &term)) {
+            if seen.insert(term.to_lowercase()) {
                 new.push(term);
             }
         }
@@ -303,8 +305,9 @@ impl Vocabulary {
                 "A shelf can hold at most {MAX_SHELF_TERMS} terms."
             )));
         }
-        shelf.terms.extend_from_slice(&new);
-        Ok(new.len())
+        let added = new.len();
+        shelf.terms.extend(new);
+        Ok(added)
     }
 
     /// Removes `term` (exact match first, else case-insensitive). A missing term is fine.
@@ -324,14 +327,15 @@ impl Vocabulary {
     /// Terms of the enabled shelves in order, without case-insensitive duplicates.
     /// Uncapped; the cleanup prompt applies its own limits.
     pub fn active_terms(&self) -> Vec<String> {
-        let mut terms: Vec<String> = Vec::new();
+        let mut terms = Vec::new();
+        let mut seen = HashSet::new();
         for term in self
             .shelves
             .iter()
             .filter(|shelf| shelf.enabled)
             .flat_map(|shelf| &shelf.terms)
         {
-            if !terms.iter().any(|t| same(t, term)) {
+            if seen.insert(term.to_lowercase()) {
                 terms.push(term.clone());
             }
         }
@@ -362,11 +366,15 @@ impl Vocabulary {
                 );
                 continue;
             }
-            let mut terms: Vec<String> = Vec::new();
+            let mut terms = Vec::new();
+            let mut seen = HashSet::new();
             for term in shelf.terms.iter().flat_map(|t| split_terms(t)) {
                 let fits = term.chars().count() <= MAX_TERM_CHARS && safe_term(&term);
-                if fits && terms.len() < MAX_SHELF_TERMS && !terms.iter().any(|t| same(t, &term)) {
+                if fits && seen.insert(term.to_lowercase()) {
                     terms.push(term);
+                    if terms.len() == MAX_SHELF_TERMS {
+                        break;
+                    }
                 }
             }
             out.shelves.push(Shelf {

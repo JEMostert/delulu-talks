@@ -162,24 +162,37 @@ pub const LANGUAGES: [&str; 2] = ["en", "nl"];
 /// skipped (the helper parses chat-template tokens like `<turn|>` in the prompt),
 /// case-insensitive duplicates dropped, capped at MAX_VOCAB_TERMS and MAX_VOCAB_CHARS.
 pub fn vocabulary_terms(vocabulary: &[String]) -> Vec<String> {
-    let mut terms: Vec<String> = Vec::new();
+    vocabulary_terms_from(vocabulary.iter().map(String::as_str))
+}
+
+/// As [`vocabulary_terms`], but stop walking the shelves when the prompt is full.
+/// Keep the original spelling, and compute each Unicode lowercase key only once.
+pub fn vocabulary_terms_from<'a>(vocabulary: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut chars = 0;
     for term in vocabulary {
-        let term = term.split_whitespace().collect::<Vec<_>>().join(" ");
-        if term.is_empty()
-            || term.contains([',', '<', '>'])
+        let mut words = term.split_whitespace();
+        let Some(first) = words.next() else { continue };
+        let mut term = first.to_owned();
+        for word in words {
+            term.push(' ');
+            term.push_str(word);
+        }
+        if term.contains([',', '<', '>'])
             || term.chars().any(char::is_control)
-            || terms
-                .iter()
-                .any(|t| t.to_lowercase() == term.to_lowercase())
+            || !seen.insert(term.to_lowercase())
         {
             continue;
         }
         chars += term.chars().count();
-        if terms.len() == MAX_VOCAB_TERMS || chars > MAX_VOCAB_CHARS {
+        if chars > MAX_VOCAB_CHARS {
             break;
         }
         terms.push(term);
+        if terms.len() == MAX_VOCAB_TERMS || chars == MAX_VOCAB_CHARS {
+            break;
+        }
     }
     terms
 }
@@ -1006,6 +1019,16 @@ Topic:";
     }
 
     #[test]
+    fn vocabulary_scanning_keeps_unicode_spelling_and_stops_at_the_budget() {
+        let names = ["  Één\tNaam ", "ÉÉN NAAM", "één naam", "Other"];
+        assert_eq!(vocabulary_terms_from(names), ["Één Naam", "Other"]);
+        let full = "é".repeat(MAX_VOCAB_CHARS);
+        let no_more = std::iter::from_fn(|| panic!("read past the prompt limit"));
+        let kept = vocabulary_terms_from(std::iter::once(full.as_str()).chain(no_more));
+        assert_eq!(kept, [full]);
+    }
+
+    #[test]
     fn vocabulary_terms_are_cleaned_deduped_and_capped() {
         assert_eq!(
             vocabulary_terms(&terms(&[
@@ -1249,6 +1272,31 @@ Topic:";
         for (reply, json) in replies {
             assert_eq!(serde_json::to_string(&reply).unwrap(), json);
             assert_eq!(serde_json::from_str::<Reply>(json).unwrap(), reply);
+        }
+    }
+
+    /// cargo test --release -p delulu-cleanup --lib vocabulary_cost -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual CPU benchmark"]
+    fn vocabulary_cost() {
+        // The full shelf budget, with duplicates adjacent to the prompt's limit.
+        let mut shelves = (0..99).map(|i| format!("Name {i}")).collect::<Vec<_>>();
+        shelves.resize(6399, "NAME 98".into());
+        shelves.push("Last term".into());
+        for vocabulary in [&shelves[..99], &shelves[..]] {
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                let start = std::time::Instant::now();
+                let kept = vocabulary_terms(std::hint::black_box(vocabulary));
+                times.push(start.elapsed());
+                assert_eq!(kept.len(), vocabulary.len().min(MAX_VOCAB_TERMS));
+            }
+            times.sort();
+            eprintln!(
+                "{} vocabulary terms, median of 21: {:?}",
+                vocabulary.len(),
+                times[10]
+            );
         }
     }
 }

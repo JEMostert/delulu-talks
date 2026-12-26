@@ -1,7 +1,7 @@
 pkgname=delulu-talks-bin
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc="Local push-to-talk dictation"
+pkgdesc="Delulu — local dictation, voice and task workflows"
 arch=('x86_64')
 url="https://github.com/JEMostert/delulu-talks"
 license=('MIT')

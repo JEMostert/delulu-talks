@@ -3,6 +3,7 @@ import * as ipc from "../ipc";
 import { Wordmark } from "../components/Rail";
 import { Toast } from "../components/Toast";
 import { Pearl } from "../pearl/Pearl";
+import { useMicLevel } from "../useMicLevel";
 import { errorText, type AppState } from "../state";
 import { MicrophoneStep, ModelStep, TypingStep } from "./SetupSteps";
 
@@ -15,8 +16,8 @@ const steps = [
 const pearlCaption = ["Say something.", "Hold, talk, let go.", "Almost there."];
 
 export function FirstRun({ state }: { state: AppState }) {
-  const { settings, step, setStep, level, modelReady, notice, setNotice } =
-    state;
+  const { settings, step, setStep, modelReady, notice, setNotice } = state;
+  const level = useMicLevel(step === 0, setNotice);
   const dismiss = useCallback(() => setNotice(""), [setNotice]);
   if (!settings) return null;
   const last = step === steps.length - 1;
@@ -40,7 +41,7 @@ export function FirstRun({ state }: { state: AppState }) {
                   ? "idle"
                   : "needsSetup"
             }
-            level={step === 0 ? level : 0}
+            level={level}
             flash={modelReady && last ? "success" : null}
             label={step === 0 ? "Microphone level" : "Setup"}
           />
@@ -69,7 +70,7 @@ export function FirstRun({ state }: { state: AppState }) {
           ))}
         </ol>
         <div className="setup-body" key={step}>
-          <Body state={state} />
+          <Body state={state} level={level} />
         </div>
         <div className="setup-actions">
           {step > 0 && (

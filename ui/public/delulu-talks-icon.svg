@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">Delulu Talks</title>
+  <title id="title">Delulu</title>
   <desc id="desc">A luminous voice ribbon forms a lowercase d and a speech tail on a deep-sea tile.</desc>
   <defs>
     <linearGradient id="voice" x1="54" y1="64" x2="207" y2="207" gradientUnits="userSpaceOnUse"><stop stop-color="#c4f8ff"/><stop offset=".5" stop-color="#6ad9ff"/><stop offset="1" stop-color="#32baff"/></linearGradient>

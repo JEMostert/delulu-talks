@@ -12,22 +12,30 @@ use delulu_daemon::{
 };
 use delulu_proto::api::AssistantParams;
 use serde_json::Value;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 
 #[derive(Default)]
 pub(crate) struct Voice {
     recorder: delulu_audio::Recorder,
-    generation: AtomicU64,
+    generation: Mutex<u64>,
 }
 impl Voice {
     fn cancel(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+        let mut generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
+        *generation = generation.wrapping_add(1);
         self.recorder.cancel();
+    }
+
+    fn expire(&self, expected: u64) {
+        // Serialize the check with stop/start. An old timer must never
+        // cancel a later recording or a clip already being transcribed.
+        let mut generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
+        if *generation == expected && self.recorder.is_recording() {
+            *generation = generation.wrapping_add(1);
+            self.recorder.cancel();
+        }
     }
 }
 
@@ -127,35 +135,40 @@ pub(crate) async fn assistant_voice(
             if !idle(&app) {
                 return Err("Wait for Talks to be ready before recording a task.".into());
             }
-            let generation = voice.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut generation = voice.generation.lock().unwrap_or_else(|e| e.into_inner());
             voice
                 .recorder
                 .start(service::settings().microphone.as_deref(), Box::new(|_| {}))
                 .map_err(|e| e.to_string())?;
-            if !idle(&app) || voice.generation.load(Ordering::SeqCst) != generation {
-                voice.cancel();
+            *generation = generation.wrapping_add(1);
+            let session = *generation;
+            if !idle(&app) {
+                voice.recorder.cancel();
                 return Err("Assistant recording interrupted.".into());
             }
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(60));
-                if voice.generation.load(Ordering::SeqCst) == generation {
-                    voice.cancel()
+            let weak = Arc::downgrade(&voice);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if let Some(voice) = weak.upgrade() {
+                    tauri::async_runtime::spawn_blocking(move || voice.expire(session));
                 }
             });
             Ok(String::new())
         }
         "stop" => {
-            let generation = voice.generation.load(Ordering::SeqCst);
+            let generation = voice.generation.lock().unwrap_or_else(|e| e.into_inner());
             let clip = voice
                 .recorder
                 .stop()
                 .map_err(|_| "Recording interrupted or expired. Try again.".to_string())?;
+            let session = *generation;
+            drop(generation);
             if !idle(&app) || clip.samples.is_empty() {
                 return Err("No task recorded. Try again when Talks is idle.".into());
             }
             let sender = app.try_state::<Shell>().map(|s| s.engine.clone());
             let text = service::speech(sender)(clip.samples)?;
-            if voice.generation.load(Ordering::SeqCst) != generation {
+            if *voice.generation.lock().unwrap_or_else(|e| e.into_inner()) != session {
                 return Err("Recording cancelled.".into());
             }
             if text.trim().is_empty() {

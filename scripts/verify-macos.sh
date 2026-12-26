@@ -15,7 +15,7 @@ trap cleanup EXIT
 hdiutil verify "$dmg"
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 attached=true
-app="$mount/Delulu Talks.app"
+app="$mount/Delulu.app"
 plist="$app/Contents/Info.plist"
 bin="$app/Contents/MacOS"
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
@@ -62,5 +62,7 @@ SWIFT
 fi
 
 if [[ -n $archive ]]; then
-    COPYFILE_DISABLE=1 /usr/bin/tar -czf "$archive" -C "$mount" 'Delulu Talks.app'
+    # Older updaters expect this directory inside the signed update archive.
+    ditto "$app" "$tmp/Delulu Talks.app"
+    COPYFILE_DISABLE=1 /usr/bin/tar -czf "$archive" -C "$tmp" 'Delulu Talks.app'
 fi

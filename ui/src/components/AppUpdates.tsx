@@ -33,10 +33,7 @@ async function run() {
     } else if (action === "install") {
       show("busy", "Downloading update…");
       await installUpdate((message) => show("busy", message));
-      show(
-        "installed",
-        "Installed. Quit Delulu Talks from the tray and reopen it.",
-      );
+      show("installed", "Installed. Quit Delulu from the tray and reopen it.");
     }
   } catch (error) {
     show(

@@ -8,7 +8,7 @@ current=$4
 next=$5
 fail() { echo "$*" >&2; exit 1; }
 if [[ $EUID == 0 ]]; then
-    [[ $target == '/Applications/Delulu Talks.app' ]] || fail 'Unexpected system installation path.'
+    [[ $target == '/Applications/Delulu Talks.app' || $target == '/Applications/Delulu.app' ]] || fail 'Unexpected system installation path.'
     stage_root=/private/var/tmp
 else
     stage_root=$(/usr/bin/dirname "$target")
@@ -30,4 +30,4 @@ result=$(/usr/bin/osascript -l JavaScript -e 'function run(args) {
     ObjC.import("stdio");
     return $.renamex_np(args[0], args[1], 2) === 0 ? "swapped" : "failed";
 }' "$app" "$target")
-[[ $result == swapped ]] || fail 'Move Delulu Talks to Applications on the startup disk and reopen it.'
+[[ $result == swapped ]] || fail 'Move Delulu to Applications on the startup disk and reopen it.'

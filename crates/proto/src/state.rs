@@ -212,7 +212,7 @@ pub enum HotkeyProblem {
     /// dialog was cancelled on KDE. Asking again would not show a dialog; the
     /// user sets the key in the desktop's shortcut settings.
     NotSet,
-    /// The Delulu Talks app is running and holds the shortcut itself. The
+    /// The Delulu app is running and holds the shortcut itself. The
     /// daemon binds once the app has quit, so a press never dictates twice.
     AppRunning,
     /// First run is not finished, so the daemon opens no permission dialog yet.

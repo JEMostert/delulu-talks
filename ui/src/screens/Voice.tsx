@@ -194,7 +194,7 @@ export function Voice({ state }: { state: AppState }) {
     if (!status) return "Checking voice…";
     if (status.installing) return "Installing the voice model…";
     if (!status.model) return "Install the voice model in Models to listen.";
-    if (!status.engine) return "Voice engine missing. Reinstall Delulu Talks.";
+    if (!status.engine) return "Voice engine missing. Reinstall Delulu.";
     if (!ready) return "Voice unavailable. Check your delulu installation.";
     if (saving) return "Saving voice…";
     if (!valid) return "Enter some text to listen.";
@@ -425,10 +425,7 @@ function VoiceTag({
     );
   if (!status.engine)
     return (
-      <Tag
-        tone="warn"
-        tip="The voice engine is missing. Reinstall Delulu Talks."
-      >
+      <Tag tone="warn" tip="The voice engine is missing. Reinstall Delulu.">
         Engine missing
       </Tag>
     );

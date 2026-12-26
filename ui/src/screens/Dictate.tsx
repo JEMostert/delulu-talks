@@ -17,7 +17,7 @@ import { errorText, type AppState } from "../state";
 
 /** Dictation: the pearl and every dictation setting, beside the full history. */
 export function Dictate({ state }: { state: AppState }) {
-  const { status, level, recovery, setRecovery, copy, setNotice } = state;
+  const { status, recovery, setRecovery, copy, setNotice } = state;
   if (!status) return null;
   const changeHotkey = () =>
     void ipc
@@ -35,7 +35,7 @@ export function Dictate({ state }: { state: AppState }) {
       <div className="dictate-side">
         <Hero
           status={status}
-          level={level}
+          onError={setNotice}
           recovery={recovery}
           onHotkey={changeHotkey}
         />

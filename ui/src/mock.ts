@@ -871,7 +871,7 @@ export async function invoke<T>(
   switch (command) {
     case "assistant":
     case "assistant_voice":
-      throw "Open Delulu Talks on your desktop to use local tasks.";
+      throw "Open Delulu on your desktop to use local tasks.";
     case "get_vocabulary":
       result = vocabulary();
       break;

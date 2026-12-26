@@ -6,8 +6,8 @@ import { errorText, type AppState } from "../state";
 
 type Props = { state: AppState };
 
-export function MicrophoneStep({ state }: Props) {
-  const { settings, microphones, level, update } = state;
+export function MicrophoneStep({ state, level }: Props & { level: number }) {
+  const { settings, microphones, update } = state;
   if (!settings) return null;
   const percent = Math.round(Math.min(1, level) * 100);
   return (
@@ -64,13 +64,13 @@ export function TypingStep({ state }: Props) {
       <div className="setup-keys">
         <Keys trigger={status?.hotkey.trigger} large />
       </div>
-      <p className="muted">You can change it later on the Dictate page.</p>
+      <p className="muted">You can change it later on the Talks page.</p>
       <div className="permission">
         <div>
           <p className="permission-title">Typing into other apps</p>
           <p className="muted">
             {ipc.isMac
-              ? "Allow Delulu Talks in System Settings → Privacy & Security → Accessibility."
+              ? "Allow Delulu in System Settings → Privacy & Security → Accessibility."
               : "Niri can paste dictation without a permission dialog. Other desktops may ask for permission."}
           </p>
         </div>
@@ -113,7 +113,7 @@ export function ModelStep({ state }: Props) {
       <h1>One download</h1>
       <p className="lead">
         Speech recognition runs on this computer, so it needs a model. Pick an
-        engine; you can switch on the Dictate page later.
+        engine; you can switch on the Talks page later.
       </p>
       {state.settings?.cleanup && !state.settings.firstRunDone && (
         <p className="muted">
@@ -121,7 +121,7 @@ export function ModelStep({ state }: Props) {
           {state.cleanupStatus &&
             ` (${gigabytes(state.cleanupStatus.totalBytes)})`}{" "}
           downloads in the background after setup. Choose a model in Models or
-          turn cleanup off on Dictate.
+          turn cleanup off on Talks.
         </p>
       )}
       <div className="field">

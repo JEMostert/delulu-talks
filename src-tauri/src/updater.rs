@@ -116,8 +116,7 @@ pub async fn install_update(
 }
 
 #[cfg(target_os = "linux")]
-const CHANGED: &str =
-    "The installed app has changed. Quit and reopen Delulu Talks before updating.";
+const CHANGED: &str = "The installed app has changed. Quit and reopen Delulu before updating.";
 
 #[cfg(target_os = "linux")]
 fn install_package(package: Package, update: &Update, bytes: Vec<u8>) -> Result<(), String> {
@@ -178,7 +177,9 @@ fn install_package(_: Package, update: &Update, bytes: Vec<u8>) -> Result<(), St
     archive.write_all(&bytes).map_err(|e| e.to_string())?;
     let bundle = installed_bundle()?;
     let script = include_str!("../../packaging/macos/install-update.sh");
-    let mut install = if bundle == Path::new("/Applications/Delulu Talks.app") {
+    let mut install = if bundle == Path::new("/Applications/Delulu.app")
+        || bundle == Path::new("/Applications/Delulu Talks.app")
+    {
         let mut command = Command::new("/usr/bin/osascript");
         command.args([
             "-e",

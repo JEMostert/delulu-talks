@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -462,11 +463,14 @@ impl State {
                 })
             })
             .collect();
-        json!({
+        let mut snapshot = json!({
             "stopGeneration":self.stop_generation,"workers":self.workers,
-            "waiting":waiting,"capacity":CAPACITY,"tasks":tasks,
+            "waiting":waiting,"capacity":CAPACITY,
             "workflows":self.workflows,"submitted":submitted
-        })
+        });
+        // json! serializes nested values again. Move the finished rows in.
+        snapshot["tasks"] = Value::Array(tasks);
+        snapshot
     }
 }
 
@@ -528,7 +532,9 @@ impl Queue {
             return Err("Another process owns this task queue.".into());
         }
         let mut state: State = match File::open(dir.join("queue.json")) {
-            Ok(f) => serde_json::from_reader(f).map_err(err)?,
+            // serde_json reads a byte at a time. Buffer the file so a long
+            // meeting history doesn't turn into millions of system calls.
+            Ok(f) => serde_json::from_reader(BufReader::new(f)).map_err(err)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(err(e)),
         };
@@ -695,7 +701,11 @@ fn err(e: impl std::fmt::Display) -> String {
 
 fn persist(dir: &Path, state: &State) -> Result<(), String> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
-    serde_json::to_writer(&mut tmp, &state).map_err(err)?;
+    {
+        let mut writer = BufWriter::new(&mut tmp);
+        serde_json::to_writer(&mut writer, state).map_err(err)?;
+        writer.flush().map_err(err)?;
+    }
     tmp.as_file().sync_all().map_err(err)?;
     tmp.persist(dir.join("queue.json")).map_err(err)?;
     File::open(dir).and_then(|d| d.sync_all()).map_err(err)

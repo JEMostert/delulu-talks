@@ -162,7 +162,7 @@ export function Models({ state }: { state: AppState }) {
       id: m.id,
       name,
       tip: m.replaces ? `Replaces ${m.replaces}` : tip,
-      usedBy: "Dictate",
+      usedBy: "Talks",
       licence: {
         name: m.license,
         credit: m.credit,
@@ -276,7 +276,7 @@ export function Models({ state }: { state: AppState }) {
           ? `Selected · ${detail}`
           : detail,
       tip: "Google Gemma 4 · QAT q4_0",
-      usedBy: "Dictate · Delulu FM",
+      usedBy: "Talks · Delulu FM",
       licence: { name: m.license, credit: `${m.label} by Google`, url: m.url },
       bytes: m.bytes,
       present: m.downloaded,
@@ -310,7 +310,7 @@ export function Models({ state }: { state: AppState }) {
       </>
     )
   ) : vs.model && !vs.engine ? (
-    <Tag tone="warn" tip="The voice engine is missing. Reinstall Delulu Talks.">
+    <Tag tone="warn" tip="The voice engine is missing. Reinstall Delulu.">
       Engine missing
     </Tag>
   ) : vs.model ? (
@@ -435,10 +435,7 @@ export function Models({ state }: { state: AppState }) {
   const musicExtra = (
     <>
       {radio?.readiness && !radio.readiness.music.engine && (
-        <Tag
-          tone="warn"
-          tip="The music engine is missing. Reinstall Delulu Talks."
-        >
+        <Tag tone="warn" tip="The music engine is missing. Reinstall Delulu.">
           Engine missing
         </Tag>
       )}

@@ -1,4 +1,4 @@
-//! The dictation pipeline that the Delulu Talks app and the daemon share.
+//! The dictation pipeline that the Delulu app and the daemon share.
 //!
 //! `delulu-core` decides *what* happens (the state machine, the hotkey gesture).
 //! This crate does the work in between, without knowing whether it runs in the

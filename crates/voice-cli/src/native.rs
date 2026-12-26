@@ -228,10 +228,10 @@ pub struct Request<'a> {
 pub fn speak(root: &Path, req: Request) -> Result<()> {
     let dir = models_dir()?;
     if !MODEL.installed(&dir) {
-        bail!("The voice model is not installed. Run delulu install-model, or use Install model in Delulu Talks → Settings → Voice replies");
+        bail!("The voice model is not installed. Run delulu install-model, or use Install model in Delulu → Settings → Voice replies");
     }
     let engine = engine_path().context(
-        "The Delulu engine (delulu-engine) is not installed. Reinstall Delulu Talks, or set DELULU_ENGINE to its path",
+        "The Delulu engine (delulu-engine) is not installed. Reinstall Delulu, or set DELULU_ENGINE to its path",
     )?;
     let settings = Settings::load(root);
     let _lock = lock(root)?;

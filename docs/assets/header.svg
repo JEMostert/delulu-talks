@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" role="img" aria-labelledby="title desc">
-  <title id="title">Delulu Talks</title>
-  <desc id="desc">A pearl floating in deep water under rays of light, beside the name Delulu Talks and the recording pill with its string of pearls.</desc>
+  <title id="title">Delulu</title>
+  <desc id="desc">A pearl floating in deep water under rays of light, beside the name Delulu and the recording pill with its string of pearls.</desc>
   <defs>
     <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#0d3552"/>
@@ -93,9 +93,9 @@
 
     <!-- Name -->
     <g font-family="system-ui, -apple-system, 'Segoe UI', Inter, Roboto, sans-serif">
-      <text x="366" y="150" font-size="78" font-weight="800" letter-spacing="-3" fill="#eaf6ff">Delulu Talks</text>
+      <text x="366" y="150" font-size="78" font-weight="800" letter-spacing="-3" fill="#eaf6ff">Delulu</text>
       <text x="370" y="200" font-size="27" fill="#a9c8de">Hold a key, say it, and it’s typed.</text>
-      <text x="370" y="238" font-size="19" fill="#6f93ad">Private dictation for Linux. Whisper and Gemma on your own GPU.</text>
+      <text x="370" y="238" font-size="19" fill="#6f93ad">Local dictation, voice, music and tasks.</text>
     </g>
 
     <!-- The recording pill, listening -->

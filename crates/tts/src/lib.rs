@@ -1,4 +1,4 @@
-//! Native text to speech for Delulu Talks: Supertonic 3 (Supertone Inc., OpenRAIL-M)
+//! Native text to speech for Delulu: Supertonic 3 (Supertone Inc., OpenRAIL-M)
 //! on ONNX Runtime, on the CPU, in Dutch and English.
 //!
 //! The text front end is always built: [`plan`] splits a reply into sentences, picks

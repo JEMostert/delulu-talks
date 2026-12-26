@@ -133,12 +133,62 @@ enum WorkerMessage {
     Exited,
 }
 
+/// Transfer the recording to the writer intact. The engine thread can watch
+/// cancellation, exits and the job deadline even while the worker pipe is full.
+enum Input {
+    Line(Vec<u8>),
+    Audio { id: u64, samples: Vec<f32> },
+}
+
+impl Input {
+    fn write_to(self, output: &mut impl Write) -> std::io::Result<()> {
+        match self {
+            Self::Line(line) => output.write_all(&line)?,
+            Self::Audio { id, samples } => write_audio(output, id, &samples)?,
+        }
+        output.flush()
+    }
+}
+
+fn write_audio(output: &mut impl Write, id: u64, samples: &[f32]) -> std::io::Result<()> {
+    // Reuse a single JSON buffer, then borrow the PCM from its original
+    // allocation. Even a zero-length clip needs one final frame.
+    let mut line = Vec::with_capacity(128);
+    let mut remaining = samples;
+    for seq in 0.. {
+        let (chunk, rest) = remaining.split_at(remaining.len().min(FRAME_SAMPLES));
+        let header = ToWorker::Audio(AudioHeader {
+            id,
+            seq,
+            rate: RATE,
+            bytes: std::mem::size_of_val(chunk) as u32,
+            last: rest.is_empty(),
+        });
+        line.clear();
+        serde_json::to_writer(&mut line, &header)?;
+        line.push(b'\n');
+        output.write_all(&line)?;
+        #[cfg(target_endian = "little")]
+        output.write_all(bytemuck::cast_slice(chunk))?;
+        #[cfg(target_endian = "big")]
+        {
+            let bytes: Vec<u8> = chunk.iter().flat_map(|x| x.to_le_bytes()).collect();
+            output.write_all(&bytes)?;
+        }
+        if rest.is_empty() {
+            break;
+        }
+        remaining = rest;
+    }
+    Ok(())
+}
+
 /// A running worker. Dropping it kills and reaps the process.
 struct Worker {
     child: Child,
     gen: u64,
     /// To the writer thread; closing it closes the worker's stdin.
-    input: Option<Sender<Vec<u8>>>,
+    input: Option<Sender<Input>>,
     /// The model it has loaded.
     loaded: Option<String>,
 }
@@ -177,15 +227,11 @@ impl Worker {
             let _ = child.wait();
             return Err(std::io::Error::other("worker pipes missing"));
         };
-        let (input, writes) = mpsc::channel::<Vec<u8>>();
+        let (input, writes) = mpsc::channel::<Input>();
         std::thread::spawn(move || {
             let mut stdin = stdin;
-            for bytes in writes {
-                if stdin
-                    .write_all(&bytes)
-                    .and_then(|()| stdin.flush())
-                    .is_err()
-                {
+            for input in writes {
+                if input.write_to(&mut stdin).is_err() {
                     return;
                 }
             }
@@ -202,38 +248,13 @@ impl Worker {
     fn send(&self, message: &ToWorker) {
         let mut line = serde_json::to_vec(message).expect("serialize");
         line.push(b'\n');
-        self.write(line);
+        self.write(Input::Line(line));
     }
 
-    fn write(&self, bytes: Vec<u8>) {
+    fn write(&self, message: Input) {
         if let Some(input) = &self.input {
             // A dead writer means a dead worker; its exit arrives as an event.
-            let _ = input.send(bytes);
-        }
-    }
-
-    /// Sends `samples` as `audio` frames for job `id`.
-    fn send_audio(&self, id: u64, samples: &[f32]) {
-        let mut chunks: Vec<&[f32]> = samples.chunks(FRAME_SAMPLES).collect();
-        if chunks.is_empty() {
-            chunks.push(&[]);
-        }
-        let last = chunks.len() - 1;
-        for (seq, chunk) in chunks.into_iter().enumerate() {
-            let header = ToWorker::Audio(AudioHeader {
-                id,
-                seq: seq as u64,
-                rate: RATE,
-                bytes: (chunk.len() * 4) as u32,
-                last: seq == last,
-            });
-            let mut bytes = serde_json::to_vec(&header).expect("serialize");
-            bytes.push(b'\n');
-            bytes.reserve(chunk.len() * 4);
-            for sample in chunk {
-                bytes.extend_from_slice(&sample.to_le_bytes());
-            }
-            self.write(bytes);
+            let _ = input.send(message);
         }
     }
 }
@@ -603,8 +624,7 @@ impl<H: EngineHost> Client<H> {
                 stream: false,
             },
         });
-        worker.send_audio(id, &samples);
-        drop(samples);
+        worker.write(Input::Audio { id, samples });
         let deadline = Instant::now() + self.host.job_timeout(audio);
         let answer = self.wait(deadline, Some((id, &reply)), |message| match message {
             FromWorker::Done {
@@ -732,5 +752,47 @@ impl<H: EngineHost> Client<H> {
             matches!(m, FromWorker::Bye).then_some(())
         });
         self.worker = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_frames_keep_every_bit_and_exactly_one_final_header() {
+        for len in [0, 1, FRAME_SAMPLES, FRAME_SAMPLES + 1, 2 * FRAME_SAMPLES] {
+            let samples: Vec<f32> = (0..len)
+                .map(|i| f32::from_bits((i as u32).wrapping_mul(123_456_789)))
+                .collect();
+            let mut wire = Vec::new();
+            write_audio(&mut wire, 42, &samples).unwrap();
+            let mut input = wire.as_slice();
+            let mut offset = 0;
+            let mut seq = 0;
+            loop {
+                let mut line = String::new();
+                input.read_line(&mut line).unwrap();
+                let ToWorker::Audio(header) = serde_json::from_str(&line).unwrap() else {
+                    panic!("expected an audio header");
+                };
+                let end = (offset + FRAME_SAMPLES).min(len);
+                assert_eq!((header.id, header.rate, header.seq), (42, RATE, seq));
+                assert_eq!(header.bytes as usize, 4 * (end - offset));
+                assert_eq!(header.last, end == len);
+                let (payload, rest) = input.split_at(header.bytes as usize);
+                for (bytes, sample) in payload.as_chunks::<4>().0.iter().zip(&samples[offset..end])
+                {
+                    assert_eq!(*bytes, sample.to_le_bytes());
+                }
+                if header.last {
+                    assert!(rest.is_empty());
+                    break;
+                }
+                input = rest;
+                offset = end;
+                seq += 1;
+            }
+        }
     }
 }

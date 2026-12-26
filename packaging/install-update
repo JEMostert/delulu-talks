@@ -37,7 +37,7 @@ Operation = Upgrade
 Type = Package
 Target = delulu-talks-bin
 [Action]
-Description = Checking the installed Delulu Talks version
+Description = Checking the installed Delulu version
 When = PreTransaction
 Exec = /usr/libexec/delulu-talks/install-update --arch-newer $version
 AbortOnFail

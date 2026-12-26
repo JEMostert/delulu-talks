@@ -36,7 +36,7 @@ pub fn set_topic(app: &tauri::AppHandle, topic: Option<&str>) {
     }
 }
 pub fn create(app: &mut tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Delulu", true, None::<&str>)?;
     // A label: the topic the next dictation starts from.
     let topic = MenuItem::with_id(app, "topic", topic_text(None), false, None::<&str>)?;
     let clear = MenuItem::with_id(app, "clear-topic", "Clear topic", false, None::<&str>)?;
@@ -57,6 +57,7 @@ pub fn create(app: &mut tauri::App) -> tauri::Result<()> {
         clear: clear.clone(),
     });
     let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("Delulu")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => {

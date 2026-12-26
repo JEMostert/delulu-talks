@@ -1,7 +1,8 @@
 import { ModelControl } from "./components/ModelControl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as ipc from "./ipc";
-import { insertMessage, meterLevel, settingsPatch } from "./helpers";
+import { insertMessage, settingsPatch } from "./helpers";
+import { showsMicrophone } from "./useMicLevel";
 import { useCleanupModels } from "./useCleanupModels";
 import { gigabytes } from "./useMusicModels";
 import { useRadio } from "./useRadio";
@@ -32,7 +33,6 @@ export function useAppState() {
     setQuery("");
   }, []);
   const [step, setStep] = useState(0);
-  const [level, setLevel] = useState(0);
   const [progress, setProgress] = useState<ipc.ModelDownload>();
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
@@ -139,7 +139,6 @@ export function useAppState() {
         }
       }),
     );
-    subscribe(ipc.onMicLevel((rms) => setLevel(meterLevel(rms))));
     subscribe(
       ipc.onTranscript((value) => {
         setRecovery(value);
@@ -161,9 +160,10 @@ export function useAppState() {
       unlisteners.forEach((fn) => fn());
     };
   }, [refreshModels, refreshHistory]);
+  const microphoneVisible = showsMicrophone(page, status?.phase, step);
   useEffect(() => {
-    if (page === "Dictate" || step === 0) void refreshMicrophones();
-  }, [page, step, refreshMicrophones]);
+    if (microphoneVisible) void refreshMicrophones();
+  }, [microphoneVisible, refreshMicrophones]);
   useEffect(() => {
     if (!settings) return;
     document.documentElement.dataset.theme = settings.theme;
@@ -327,7 +327,6 @@ export function useAppState() {
     setQuery,
     step,
     setStep,
-    level,
     notice,
     setNotice,
     recovery,

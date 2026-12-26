@@ -237,8 +237,8 @@ async function loadLicences(): Promise<LicenceGroup[]> {
       title: "App",
       rows: [
         {
-          model: "Delulu Talks",
-          credit: "The Delulu Talks authors",
+          model: "Delulu",
+          credit: "The Delulu authors",
           name: "MIT",
           url: "https://github.com/JEMostert/delulu-talks/blob/master/LICENSE",
         },

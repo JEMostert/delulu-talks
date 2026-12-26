@@ -182,7 +182,7 @@ function CleanupTag({
       <button
         type="button"
         className="tag plain tag-button"
-        data-tip="Turn on cleanup in Dictate for a second pass over names and terms"
+        data-tip="Turn on cleanup in Talks for a second pass over names and terms"
         onClick={() => onNavigate("Dictate")}
       >
         Cleanup off

@@ -1222,11 +1222,11 @@ mod tests {
         let a = v.add_shelf("A").unwrap().id.clone();
         let b = v.add_shelf("B").unwrap().id.clone();
         let c = v.add_shelf("C").unwrap().id.clone();
-        v.add_terms(&a, "Tauri, T3 Code").unwrap();
-        v.add_terms(&b, "tauri, Claude Code").unwrap();
+        v.add_terms(&a, "Tauri, T3 Code, Één, ÉÉN").unwrap();
+        v.add_terms(&b, "tauri, één, Claude Code").unwrap();
         v.add_terms(&c, "Whisper").unwrap();
         v.set_enabled(&c, false).unwrap();
-        assert_eq!(v.active_terms(), ["Tauri", "T3 Code", "Claude Code"]);
+        assert_eq!(v.active_terms(), ["Tauri", "T3 Code", "Één", "Claude Code"]);
     }
 
     #[test]

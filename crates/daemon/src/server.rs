@@ -405,7 +405,7 @@ impl Shared {
         if self.effects.get().is_none() {
             return Err(ApiError::new(
                 ErrorCode::NotAvailable,
-                "dictation does not run in the daemon yet; the Delulu Talks app handles it",
+                "dictation does not run in the daemon yet; the Delulu app handles it",
             ));
         }
         let cancel = input == Input::Cancel;
@@ -694,7 +694,7 @@ fn normal_state(now: u64) -> AppState {
             phase: DictationPhase::Idle,
             available: false,
             unavailable_reason: Some(
-                "Dictation still runs in the Delulu Talks app; it moves to the daemon in a later release."
+                "Dictation still runs in the Delulu app; it moves to the daemon in a later release."
                     .into(),
             ),
             job: 0,

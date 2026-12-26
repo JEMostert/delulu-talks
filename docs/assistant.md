@@ -1,6 +1,6 @@
 # Assistant and Tasks
 
-Dictate keeps its hotkey, microphone, pearl and insertion path. To delegate work, open **Assistant** and type or record. Review the text and choose an action before **Send to Tasks**. Recording ends after 55 seconds. Starting dictation discards an unfinished Assistant recording. The spoken reply option reads a short English status while Tasks is open. It requires the installed Voice model and never reads the task contents aloud.
+Talks keeps its hotkey, microphone, pearl and insertion path. To delegate work, open **Assistant** and type or record. Review the text and choose an action before **Send to Tasks**. Recording ends after 55 seconds. Starting dictation discards an unfinished Assistant recording. The spoken reply option reads a short English status while Tasks is open. It requires the installed Voice model and never reads the task contents aloud.
 
 ## A meeting with project tests
 
@@ -16,7 +16,7 @@ The default desktop app hosts the daemon API in process, keeping dictation and F
 - Up to 16 waiting tasks include blocked and paused work. The separate worker limit defaults to two and can be set from one to eight. Oldest eligible work starts first, skipping busy resources. One task at a time may use a canonical project path or the meeting speech lane. Each draft gets a unique destination.
 - Pause waiting work or restart a paused read-only step. Running tests and writes can be cancelled but cannot be resumed. Cancellation keeps ownership until the worker exits. A speech chunk already in the engine can finish. A write that already committed can still succeed. Stop all cancels work and invalidates previews. A Linux session lock reported by logind also stops work. Lock monitoring depends on logind reporting `LockedHint`.
 - Queue state lives in `$XDG_DATA_HOME/delulu-talks/assistant` (normally `~/.local/share/delulu-talks/assistant`). A single writer locks this private directory and atomically replaces a synced JSON file before dispatch. Restart marks running work interrupted and puts waiting work on pause. Review partial effects before resubmitting. Cargo runs in its own process group. A supervisor watches the daemon's pipe and kills that group on loss. A test that deliberately creates another session can escape the group.
-- Submitted inputs, results, errors and paths are local plaintext. No audio, screenshots or window titles are added to the queue. Keep up to 100 finished entries plus prerequisites still in use, separately from Dictate history. **Clear finished** leaves active prerequisites, saved workflow paths and exported Markdown files in place. Forget named workflows separately.
+- Submitted inputs, results, errors and paths are local plaintext. No audio, screenshots or window titles are added to the queue. Keep up to 100 finished entries plus prerequisites still in use, separately from Talks history. **Clear finished** leaves active prerequisites, saved workflow paths and exported Markdown files in place. Forget named workflows separately.
 - Cargo runs `cargo test --offline --locked` with two build jobs, with no speech-to-shell conversion. Cargo's offline flag limits dependency fetching. Project tests and build scripts run with your permissions and can access files, the network or desktop. Delulu provides no sandbox for untrusted code.
 
 ## Local clients
@@ -51,6 +51,10 @@ Programmatic clients send one JSON object per line. Start with `{"id":1,"method"
 | `computer`, `capture`, `gesture` | [Niri capability and verification record](niri-computer.md). Production gestures are refused. |
 
 ## Verification on Boran
+
+The Delulu maintenance build passed 396 Rust tests across 18 packages and 55 UI tests. Seven Rust tests were marked ignored in that run. The separate checks covered the four performance fixtures, nested Niri and the migration crash helper. The large FM model smoke test was skipped. Strict Clippy passed for 15 packages. UI type checking, formatting and the production build passed. See the [performance record](maintenance.md).
+
+The release speech check passed with a synthesized meeting, local transcription, concurrent Cargo tests, action items and report readback. Local, unsigned 1.9.0 DEB, RPM and Arch bundles retained the package identities and contained the launcher, all five binaries and the update helper. The unpacked Arch app opened a window titled Delulu under private Xvfb and saved a CLI draft into a temporary profile. No system installation, upgrade or cross-distribution runtime testing was performed.
 
 The Rust queue and daemon tests cover capacity, dependencies, exclusivity, pause, stop, process death, restart, cancellation, real passing and failing Cargo fixtures, private storage and draft verification. The UI tests cover structured requests, review and handoffs. Headless checks in both themes used synthetic IPC. [Niri dictation](niri-dictation.md) and [Computer](niri-computer.md) have separate isolated tests. No physical microphone, live portal approval, physical takeover or macOS testing was performed.
 

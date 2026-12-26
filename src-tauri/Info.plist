@@ -2,5 +2,5 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>NSMicrophoneUsageDescription</key>
-<string>Delulu Talks records your voice during dictation and the microphone test.</string>
+<string>Delulu records your voice during dictation, Assistant recording and microphone tests.</string>
 </dict></plist>

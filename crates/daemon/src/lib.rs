@@ -1,4 +1,4 @@
-//! The Delulu Talks daemon (`delulud daemon`) and its command line client.
+//! The Delulu daemon (`delulud daemon`) and its command line client.
 //!
 //! It serves the protocol from `delulu-proto` on a Unix socket and runs the
 //! dictation state machine from `delulu-core`. With `DELULU_DAEMON=1` it owns

@@ -1199,6 +1199,7 @@ dependencies = [
 name = "delulu-dictation"
 version = "1.9.0"
 dependencies = [
+ "bytemuck",
  "delulu-cleanup",
  "delulu-desktop",
  "delulu-models",

@@ -52,7 +52,7 @@ impl DesktopPlatform {
         let pill = pill_program().map(Pill::with_program).or_else(Pill::native);
         if pill.is_none() {
             eprintln!(
-                "delulud: neither delulu-pill nor the Delulu Talks app (delulu-talks) was found, so there is no recording pill; set DELULU_PILL or DELULU_APP to one"
+                "delulud: neither delulu-pill nor the Delulu app (delulu-talks) was found, so there is no recording pill; set DELULU_PILL or DELULU_APP to one"
             );
         }
         Self {
@@ -111,8 +111,7 @@ impl DesktopPlatform {
                 if !loaded {
                     report.stt(error_status(
                         Some(settings.model),
-                        "No speech model is downloaded; download one in the Delulu Talks window"
-                            .into(),
+                        "No speech model is downloaded; download one in the Delulu window".into(),
                     ));
                     cleanup.whisper_settled(Want::from_store(&self.store));
                 }
@@ -422,7 +421,7 @@ pub fn app_bus_name() -> String {
     format!("{APP_ID}.SingleInstance")
 }
 
-/// Whether the Delulu Talks app is running, by the single-instance name it holds
+/// Whether the Delulu app is running, by the single-instance name it holds
 /// on the session bus. When the bus cannot be asked, assume it is not.
 async fn app_running() -> bool {
     let check = async {

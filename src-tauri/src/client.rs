@@ -30,7 +30,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 /// Shown while no daemon answers.
-pub(crate) const DAEMON_DOWN: &str = "The Delulu Talks daemon is not running. Start it with: systemctl --user start app-com.joran.delulu-talks@daemon — or in a terminal: DELULU_DAEMON=1 delulud daemon";
+pub(crate) const DAEMON_DOWN: &str = "The Delulu daemon is not running. Start it with: systemctl --user start app-com.joran.delulu-talks@daemon — or in a terminal: DELULU_DAEMON=1 delulud daemon";
 const RADIO_UNAVAILABLE: &str = "Delulu FM is not available while the daemon runs dictation (DELULU_DAEMON=1). It moves into the daemon in a later release.";
 /// Ordinary requests; asking for permissions waits for the user instead.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -795,7 +795,7 @@ pub(crate) async fn cmd_set_settings(
     }
     let old_login = before.settings.as_ref().map(|s| s.start_at_login);
     if old_login != Some(saved.start_at_login) {
-        apply_autostart(&app, saved.start_at_login)?;
+        apply_autostart(saved.start_at_login)?;
     }
     let mut state = before;
     if state

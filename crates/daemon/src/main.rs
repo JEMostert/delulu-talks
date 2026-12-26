@@ -1,4 +1,4 @@
-//! `delulud`: the Delulu Talks daemon and its command line client.
+//! `delulud`: the Delulu daemon and its command line client.
 
 use delulu_daemon::client::{Client, ClientError};
 use delulu_daemon::desktop::DesktopPlatform;
@@ -20,7 +20,7 @@ commands:
                               engine; --still: demo without background changes).
                               With DELULU_DAEMON=1 the daemon owns dictation: the
                               shortcut, microphone, speech model, cleanup, typing
-                              and History. Quit the Delulu Talks app first.
+                              and History. Quit the Delulu app first.
   tasks [JSON]                list local tasks or submit an Assistant request
                               (use @stdin to keep sensitive input out of argv)
   stop-all                    emergency stop for all Assistant work

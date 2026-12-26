@@ -307,7 +307,7 @@ export function Assistant({ state }: { state: AppState }) {
                       : !listening && !modelReady
                         ? "Set up a speech model in Models to use voice."
                         : !listening && status?.phase !== "idle"
-                          ? "Voice is available when Dictate is ready."
+                          ? "Voice is available when Talks is ready."
                           : "Review the text before sending it to Tasks."}
                   </p>
                   <div className="work-actions">

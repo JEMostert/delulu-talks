@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,12 @@ const deb = paths.find(p => p.endsWith('_amd64.deb'));
 const temp = await mkdtemp(join(tmpdir(), 'delulu-release-'));
 try {
   execFileSync('dpkg-deb', ['--extract', deb, temp]);
+  // A new package identity would conflict with files owned by existing installs.
+  if (execFileSync('dpkg-deb', ['-f', deb, 'Package'], {encoding: 'utf8'}).trim() !== 'delulu-talks')
+    throw new Error('Linux package identity changed');
+  const launcher = await readFile(join(temp, 'usr/share/applications/com.joran.delulu-talks.desktop'), 'utf8');
+  if (!/^Name=Delulu$/m.test(launcher) || !/^Exec=delulu-talks$/m.test(launcher))
+    throw new Error('Incorrect Delulu launcher');
   const helper = join(temp, 'usr/libexec/delulu-talks/install-update');
   if (!((await stat(helper)).mode & 0o111)) throw new Error('Missing executable updater helper');
   const cli = join(temp, 'usr/bin/delulu');

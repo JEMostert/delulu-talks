@@ -65,23 +65,21 @@ pub(super) fn execute(
             let mut carry = Vec::new();
             while read < total {
                 check(flag, start)?;
-                let mut clip = std::mem::take(&mut carry);
-                let remaining = 16000 * 15 - clip.len();
-                let extra = samples
-                    .by_ref()
-                    .take(remaining)
-                    .map(|v| v.map(|x| x as f32 / 32768.))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(err)?;
-                clip.extend(extra);
-                if read + clip.len() < total && clip.len() == 16000 * 15 {
+                // Decode directly into the speech worker's buffer. Only copy
+                // the short tail that belongs to the next chunk.
+                let count = (total - read).min(16000 * 15);
+                let mut clip = Vec::with_capacity(count);
+                clip.append(&mut carry);
+                for _ in clip.len()..count {
+                    let sample = samples.next().ok_or("Incomplete WAV data.")?.map_err(err)?;
+                    clip.push(f32::from(sample) / 32768.);
+                }
+                if read + count < total {
                     // Prefer a quiet 40 ms interval in the last three seconds.
                     // Carry the unconsumed tail forward without overlap or gaps.
                     let cut = quiet_cut(&clip);
-                    carry = clip.split_off(cut);
-                }
-                if clip.is_empty() {
-                    return Err("Incomplete WAV data.".into());
+                    carry.extend_from_slice(&clip[cut..]);
+                    clip.truncate(cut);
                 }
                 let pct = (read * 98 / total + 1) as u8;
                 while (q.0.busy)() {
@@ -134,8 +132,9 @@ fn quiet_cut(clip: &[f32]) -> usize {
     let energy = |samples: &[f32]| samples.iter().map(|x| x * x).sum::<f32>();
     let index = clip[offset..]
         .chunks(WINDOW)
+        .map(energy)
         .enumerate()
-        .min_by(|(_, a), (_, b)| energy(a).total_cmp(&energy(b)))
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
         .map_or(0, |(i, _)| i);
     offset + index * WINDOW + WINDOW / 2
 }

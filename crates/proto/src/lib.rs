@@ -1,4 +1,4 @@
-//! The Delulu Talks wire protocol.
+//! The Delulu wire protocol.
 //!
 //! Two protocols live here:
 //!
@@ -25,7 +25,7 @@ pub mod worker;
 /// The client API version. A client and daemon must agree on it in `hello`.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// The `client` name the Delulu Talks window says in `hello`. While a window is
+/// The `client` name the Delulu window says in `hello`. While a window is
 /// connected under this name it is a client and holds no shortcut, so the daemon
 /// may bind the shortcut although the app's single-instance name is taken.
 pub const APP_CLIENT: &str = "app";

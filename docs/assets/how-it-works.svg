@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 430" role="img" aria-labelledby="title desc">
-  <title id="title">How Delulu Talks works</title>
+  <title id="title">How Delulu works</title>
   <desc id="desc">Hold the hotkey and speak; Whisper turns speech into text on the GPU; Gemma removes filler words, adds punctuation, names the topic and fixes misheard terms from your vocabularies; the text is typed where your cursor is. The topic, matching vocabulary and last sentence flow back to Whisper for the next dictation.</desc>
   <defs>
     <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">

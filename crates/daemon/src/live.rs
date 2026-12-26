@@ -83,7 +83,7 @@ pub trait Platform: Send + Sync + 'static {
         held: bool,
         target: PasteTarget,
     ) -> BoxFuture<'_, InsertResult>;
-    /// The Delulu Talks app is running (its single-instance name is taken).
+    /// The Delulu app is running (its single-instance name is taken).
     /// It holds the shortcut itself unless it is connected as a client.
     fn app_running(&self) -> BoxFuture<'_, bool>;
     fn bind_hotkey(
@@ -267,7 +267,7 @@ impl Live {
         let _one = self.portals.lock().await;
         let current = || self.daemon.read(|s| (s.hotkey.clone(), s.insert.clone()));
         if !asked && !self.store.state().first_run_done {
-            let error = "Finish the first run in the Delulu Talks window first; until then the daemon opens no permission dialog.";
+            let error = "Finish the first run in the Delulu window first; until then the daemon opens no permission dialog.";
             eprintln!("delulud: first run is not done; not binding the shortcut");
             self.set_hotkey(HotkeyState {
                 bound: false,
@@ -287,13 +287,13 @@ impl Live {
             if !told {
                 told = true;
                 eprintln!(
-                    "delulud: the Delulu Talks app is running; binding the shortcut once it quits or connects as a client"
+                    "delulud: the Delulu app is running; binding the shortcut once it quits or connects as a client"
                 );
                 self.set_hotkey(HotkeyState {
                     bound: false,
                     trigger: None,
                     error: Some(
-                        "The Delulu Talks app is running and holds the shortcut. Quit it (tray → Quit) and the daemon takes over."
+                        "The Delulu app is running and holds the shortcut. Quit it (tray → Quit) and the daemon takes over."
                             .into(),
                     ),
                     problem: Some(HotkeyProblem::AppRunning),

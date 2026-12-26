@@ -32,7 +32,7 @@ extern "C" fn cancelled(signal: i32) {
 #[command(
     name = "delulu",
     version,
-    about = "On-demand spoken replies for Delulu Talks"
+    about = "On-demand spoken replies for Delulu"
 )]
 struct Cli {
     #[command(subcommand)]

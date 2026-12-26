@@ -27,7 +27,7 @@ export default function App() {
       <main className="launch">
         <Wordmark />
         <Pearl mode="loadingModel" label="Starting" className="launch-pearl" />
-        <p role="status">{notice || "Starting Delulu Talks…"}</p>
+        <p role="status">{notice || "Starting Delulu…"}</p>
       </main>
     );
   if (status.phase === "needsSetup")

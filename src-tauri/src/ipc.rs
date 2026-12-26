@@ -40,9 +40,9 @@ pub(crate) fn settings_diff(old: &Settings, new: &Settings) -> SettingsDiff {
 /// Start at login: an XDG autostart entry in `$XDG_CONFIG_HOME/autostart`
 /// (`~/.config/autostart` when it is unset). The autostart plugin always wrote
 /// to `~/.config/autostart`, which a session with its own XDG_CONFIG_HOME never
-/// reads; the entry keeps the plugin's file name and contents. Debug builds
+/// reads; the entry keeps the plugin's file name. Debug builds
 /// leave it alone.
-pub(crate) fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+pub(crate) fn apply_autostart(enabled: bool) -> Result<(), String> {
     if cfg!(debug_assertions) || cfg!(target_os = "macos") {
         return Ok(());
     }
@@ -50,17 +50,17 @@ pub(crate) fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(
         .ok_or("No configuration folder")?
         .join("autostart");
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    autostart_entry(&dir, &app.package_info().name, &exe, enabled)
-        .map_err(|e| format!("Start at login: {e}"))
+    autostart_entry(&dir, &exe, enabled).map_err(|e| format!("Start at login: {e}"))
 }
 
 fn autostart_entry(
     dir: &std::path::Path,
-    name: &str,
     exe: &std::path::Path,
     enabled: bool,
 ) -> std::io::Result<()> {
-    let file = dir.join(format!("{name}.desktop"));
+    // Keep the filename used by existing installations. A second entry
+    // would start two copies or leave the old one enabled after opt-out.
+    let file = dir.join("Delulu Talks.desktop");
     if !enabled {
         return match std::fs::remove_file(&file) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -71,8 +71,8 @@ fn autostart_entry(
     std::fs::write(
         &file,
         format!(
-            "[Desktop Entry]\nType=Application\nVersion=1.0\nName={name}\n\
-             Comment={name} startup script\nExec=\"{}\" --hidden\n\
+            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Delulu\n\
+             Comment=Start Delulu at login\nExec=\"{}\" --hidden\n\
              StartupNotify=false\nTerminal=false\n",
             exe.display()
         ),
@@ -89,14 +89,16 @@ mod autostart_tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("autostart");
         let exe = Path::new("/usr/bin/delulu-talks");
-        autostart_entry(&dir, "Delulu Talks", exe, true).unwrap();
+        autostart_entry(&dir, exe, true).unwrap();
         let entry = std::fs::read_to_string(dir.join("Delulu Talks.desktop")).unwrap();
         assert!(entry.starts_with("[Desktop Entry]\n"));
+        assert!(entry.contains("\nName=Delulu\n"));
+        assert_eq!(dir.read_dir().unwrap().count(), 1);
         assert!(entry.contains("\nExec=\"/usr/bin/delulu-talks\" --hidden\n"));
-        autostart_entry(&dir, "Delulu Talks", exe, false).unwrap();
+        autostart_entry(&dir, exe, false).unwrap();
         assert!(!dir.join("Delulu Talks.desktop").exists());
         // Turning it off again, or with no entry, is not an error.
-        autostart_entry(&dir, "Delulu Talks", exe, false).unwrap();
+        autostart_entry(&dir, exe, false).unwrap();
     }
 }
 
@@ -119,7 +121,7 @@ pub(crate) fn set_settings(
         .save_settings(&settings)
         .map_err(|e| e.to_string())?;
     if diff.autostart {
-        apply_autostart(&app, settings.start_at_login)?;
+        apply_autostart(settings.start_at_login)?;
     }
     if !settings.overlay {
         s.pill.hide();

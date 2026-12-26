@@ -316,7 +316,7 @@ fn run_app() {
             app.manage(radio);
             app.manage(music::MusicModel::default());
             radio::start(&handle);
-            apply_autostart(&handle, settings.start_at_login).map_err(std::io::Error::other)?;
+            apply_autostart(settings.start_at_login).map_err(std::io::Error::other)?;
             let engine_app = handle.clone();
             std::thread::spawn(move || engine_thread(engine_app, rx));
             let hot_app = handle.clone();

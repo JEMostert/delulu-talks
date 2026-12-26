@@ -91,7 +91,15 @@ fn batch(input: &[f32], rate: u32) -> Vec<f32> {
 #[test]
 fn resampler_preserves_short_clips_and_last_syllable() {
     assert!(resample(&[], 48_000).unwrap().is_empty());
-    assert_eq!(resample(&[0.125], SAMPLE_RATE).unwrap(), [0.125]);
+    let native = vec![0.125_f32, -0.75];
+    let ptr = native.as_ptr();
+    let clip = finish(native, SAMPLE_RATE).unwrap();
+    assert_eq!(clip.samples.as_ptr(), ptr);
+    assert_eq!(clip.samples, [0.125, -0.75]);
+    assert_eq!(clip.rms, rms(&clip.samples));
+    assert_eq!(clip.peak, 0.75);
+    let empty = finish(vec![], SAMPLE_RATE).unwrap();
+    assert_eq!((empty.rms, empty.peak), (0.0, 0.0));
     for rate in [8_000, 44_100, 48_000, 96_000] {
         for len in [1, 23, 1023, 1024, 1025, 12_789] {
             let mut input = vec![0.0; len];
@@ -261,4 +269,66 @@ fn callback_racing_handoff_never_waits_or_reopens_the_clip() {
     assert_eq!(clip.mono, [0.5]);
     assert_eq!(input.frames.load(Ordering::Acquire), 1);
     assert!(matches!(input.take(), Err(AudioError::NotRecording)));
+}
+
+/// Synthetic CPU timings, no hardware or 100 ms stop tail. Run with
+/// cargo test --release -p delulu-audio --lib clip_cost -- --ignored --nocapture
+#[test]
+#[ignore = "manual CPU benchmark"]
+fn clip_cost() {
+    use std::hint::black_box;
+
+    const SECONDS: usize = 30;
+    for (rate, channels) in [(16_000, 1), (48_000, 2), (44_100, 2)] {
+        let block: Vec<f32> = (0..rate / 50 * channels)
+            .map(|n| (n % 97) as f32 / 47.0 - 1.0)
+            .collect();
+        let mut push = Vec::new();
+        let mut stop = Vec::new();
+        for _ in 0..21 {
+            let input = Input::new(rate as u32).unwrap();
+            let start = Instant::now();
+            for _ in 0..(50 * SECONDS) {
+                input.push(black_box(&block), black_box(channels));
+            }
+            push.push(start.elapsed());
+            let start = Instant::now();
+            let clip = finish(input.take().unwrap(), input.rate).unwrap();
+            stop.push(start.elapsed());
+            assert_eq!(
+                black_box(clip).samples.len(),
+                SECONDS * SAMPLE_RATE as usize
+            );
+        }
+        push.sort();
+        stop.sort();
+        eprintln!(
+            "{rate} Hz × {channels}, {SECONDS} s, median of 21: callback total {:?}, finalize {:?}",
+            push[10], stop[10]
+        );
+    }
+}
+
+#[test]
+fn callback_blocks_match_framewise_conversion_and_metering() {
+    for channels in [1, 2, 3, 6] {
+        let input = Input::new(44_100).unwrap();
+        let data = (0..20_009 * channels)
+            .map(|n| (n % 103) as f32 / 41.0 - 1.2)
+            .collect::<Vec<_>>();
+        let mut reference = Vec::new();
+        for block in data.chunks(1999) {
+            input.push(block, channels);
+            reference.extend(block.chunks_exact(channels).map(|samples| {
+                (samples.iter().copied().sum::<f32>() / channels as f32).clamp(-1.0, 1.0)
+            }));
+        }
+        let (sender, receiver) = mpsc::channel();
+        input.deliver(&mut 0, &|v| sender.send(v).unwrap());
+        let levels: Vec<_> = std::iter::once(reference[0].abs())
+            .chain(reference[1..].chunks_exact(input.window).map(rms))
+            .collect();
+        assert_eq!(receiver.try_iter().collect::<Vec<_>>(), levels);
+        assert_eq!(input.take().unwrap(), reference);
+    }
 }

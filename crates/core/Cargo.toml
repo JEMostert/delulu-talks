@@ -2,6 +2,6 @@
 name = "delulu-core"
 version.workspace = true
 edition.workspace = true
-description = "Pure Delulu Talks logic: dictation state machine, hotkey gesture, GPU leases. No I/O."
+description = "Pure Delulu logic: dictation state machine, hotkey gesture, GPU leases. No I/O."
 
 [dependencies]

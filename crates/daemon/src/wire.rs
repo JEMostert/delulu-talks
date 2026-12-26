@@ -225,7 +225,7 @@ pub fn hotkey(status: HotkeyStatus) -> HotkeyState {
             bound: false,
             trigger: None,
             error: Some(
-                "The shortcut has no key. Set one for Delulu Talks in the desktop's shortcut settings."
+                "The shortcut has no key. Set one for Delulu in the desktop's shortcut settings."
                     .into(),
             ),
             problem: Some(HotkeyProblem::NotSet),

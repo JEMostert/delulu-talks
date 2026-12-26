@@ -37,7 +37,7 @@ export function Wordmark() {
   return (
     <div className="wordmark">
       <span className="pearl-dot" aria-hidden="true" />
-      <span>Delulu Talks</span>
+      <span>Delulu</span>
     </div>
   );
 }
@@ -78,7 +78,7 @@ export function Rail({
                     onClick={() => onNavigate(item)}
                   >
                     <Icon name={icon} size={17} />
-                    {item}
+                    {item === "Dictate" ? "Talks" : item}
                   </button>
                 </li>
               ))}

@@ -55,7 +55,7 @@ pub(crate) fn ensure_desktop_entry(system: &Path, target: &Path) -> std::io::Res
     // Rewritten every run so Exec follows the current dev binary.
     std::fs::write(
         &file,
-        format!("[Desktop Entry]\nType=Application\nName=Delulu Talks\nExec=\"{exec}\"\nNoDisplay=true\nCategories=Utility;\n{MANAGED}\n"),
+        format!("[Desktop Entry]\nType=Application\nName=Delulu\nExec=\"{exec}\"\nNoDisplay=true\nCategories=Utility;\n{MANAGED}\n"),
     )
 }
 

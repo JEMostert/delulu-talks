@@ -2,7 +2,7 @@
 name = "delulu-proto"
 version.workspace = true
 edition.workspace = true
-description = "Wire protocol between the Delulu Talks daemon, its clients and its engine workers."
+description = "Wire protocol between the Delulu daemon, its clients and its engine workers."
 
 [dependencies]
 serde.workspace = true

@@ -89,7 +89,7 @@ impl Voice {
     ) -> Result<(), RadioError> {
         if !self.supported() {
             return Err(RadioError::Unavailable(
-                "The host needs the delulu command from this version of Delulu Talks".into(),
+                "The host needs the delulu command from this version of Delulu".into(),
             ));
         }
         let mut command = Command::new(&self.bin);

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="docs/assets/delulu-talks-reel.mp4?raw=true"><img src="docs/assets/delulu-talks-reel.webp" width="100%" alt="The Delulu Talks reel: a pearl in deep water turns coral while Super+Z is held, the words &quot;so um the merch conflict is on monday, no sorry, tuesday&quot; string out as pearls, cleanup pops &quot;um&quot;, lifts the take-back away and fixes merch to merge, and &quot;So the merge conflict is on Tuesday.&quot; lands in a chat window. Vocabulary jars fix &quot;ghthree code&quot; to T3 Code, then the name Delulu Talks appears."></a>
+  <img src="docs/assets/header.svg" width="100%" alt="Delulu">
 </p>
 
 <p align="center">
@@ -9,11 +9,13 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-f6c979?style=flat-square"></a>
 </p>
 
-# Delulu Talks
+# Delulu
 
-**Hold a key, say it, and it’s typed.** Delulu Talks is push-to-talk dictation for Linux and Apple Silicon Macs. Hold **Super+Z** on Linux or **Control+Shift+Space** on a Mac, speak Dutch or English, let go, and the words land in the app you were using, cleaned up and spelled right. Speech recognition and cleanup both run on your own graphics card. Nothing you say leaves your computer.
+Delulu brings local dictation, voice replies, music and an Assistant into one app. Use **Talks** to dictate into the app you’re using. Open **Assistant** to review and delegate a task, then follow it in **Tasks**.
 
-<a href="docs/assets/delulu-talks-reel.mp4?raw=true">The reel with sound</a> (MP4, 15 s, 6 MB) ·
+**Hold a key, say it, and it’s typed.** Hold **Super+Z** on Linux or **Control+Shift+Space** on a Mac, speak Dutch or English, let go, and the words land in the app you were using, cleaned up and spelled right. Speech recognition and cleanup both run on your own graphics card. Nothing you say leaves your computer.
+
+<a href="docs/assets/delulu-talks-reel.mp4?raw=true">Original dictation demo with sound</a> (MP4, 15 s, 6 MB) ·
 [Install](#install) ·
 [How it works](#how-it-works) ·
 [Delulu FM](#delulu-fm)
@@ -32,9 +34,9 @@
 - **Cleans up what you said, not how you said it.** A small local model removes filler words and stutters, drops phrases you took back (“Monday, no sorry, Tuesday”), and adds punctuation. If an edit appears to change a negation, number, path or command option, the app keeps the raw transcript. These checks can miss mistakes.
 - **Hears what you are talking about.** Cleanup names the topic, such as programming, gaming or finance, and uses it to fix words that were clearly misheard: “merch conflict” becomes “merge conflict” and “nerve it” becomes “nerf it”.
 - **Spells your names and terms your way.** On the **Vocabulary** page you keep shelves of names and terms you say often. Add “T3 Code” to help the engine recognize it. Use **Import list** to check for duplicates before adding a list, search inside a shelf or copy all its terms. Starter shelves for Programming, Gaming & Discord, and Twitch & Streaming are one click away.
-- **Remembers the conversation.** The next dictation hands Whisper the topic’s vocabulary and your last sentence (only when you speak the same language again), so names come out right from the start. It is forgotten after 10 quiet minutes, on restart, or with **Clear topic** in the tray menu, and can be turned off on the **Dictate** page.
+- **Remembers the conversation.** The next dictation hands Whisper the topic’s vocabulary and your last sentence (only when you speak the same language again), so names come out right from the start. It is forgotten after 10 quiet minutes, on restart, or with **Clear topic** in the tray menu, and can be turned off on the **Talks** page.
 - **Stays out of your way.** While you talk, a small click-through pearl at the bottom of the screen you are working on strings your voice as a row of pearls. It never takes focus.
-- **Keeps a history.** Expand a transcript on **Dictate** to see the speech model, how long each step took and which words cleanup changed. Copy or reinsert either version. Search and date filters work across the full history, loaded 50 matches at a time.
+- **Keeps a history.** Expand a transcript on **Talks** to see the speech model, how long each step took and which words cleanup changed. Copy or reinsert either version. Search and date filters work across the full history, loaded 50 matches at a time.
 
 <table>
   <tr>
@@ -63,11 +65,11 @@ You need a Wayland desktop (GNOME, KDE Plasma or [Niri](docs/niri-dictation.md))
 
 ### Apple Silicon Mac
 
-Requires macOS 15 or later and an M-series chip. Open the arm64 DMG, drag **Delulu Talks** to Applications, eject the disk and launch the installed app. This build is ad-hoc signed. Apple has not notarized it, so Gatekeeper can block first launch. Managed Macs may require an administrator. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+Requires macOS 15 or later and an M-series chip. Open the arm64 DMG, drag **Delulu** to Applications, eject the disk and launch the installed app. This build is ad-hoc signed. Apple has not notarized it, so Gatekeeper can block first launch. Managed Macs may require an administrator. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
-Allow Microphone for dictation and Accessibility for pasting into another app. Without Accessibility, use Command+V to paste the copied transcript. Choose a speech model in setup and wait for it to load. In TextEdit, hold Control+Shift+Space, speak and release. The recording pill should disappear, the words should appear at the cursor, and the same transcript should appear in Dictate history. Change the talk key on the Dictate page.
+Allow Microphone for dictation and Accessibility for pasting into another app. Without Accessibility, use Command+V to paste the copied transcript. Choose a speech model in setup and wait for it to load. In TextEdit, hold Control+Shift+Space, speak and release. The recording pill should disappear, the words should appear at the cursor, and the same transcript should appear in Talks history. Change the talk key on the Talks page.
 
-The DMG contains the app, recording pill, model engine and voice CLI. Models and history live outside the bundle in `~/Library/Application Support/delulu-talks`. Quit the app before replacing it to update. If pasting stops after an update, remove Delulu Talks from Accessibility and add the updated app again. To start it at login, add it in System Settings → General → Login Items. For the terminal voice command, run `"/Applications/Delulu Talks.app/Contents/MacOS/delulu" setup`.
+The DMG contains the app, recording pill, model engine and voice CLI. Models and history live outside the bundle in `~/Library/Application Support/delulu-talks`. Quit the app before replacing it to update. If pasting stops after an update, remove Delulu from Accessibility and add the updated app again. To start it at login, add it in System Settings → General → Login Items. For the terminal voice command, run `"/Applications/Delulu.app/Contents/MacOS/delulu" setup`.
 
 ## How it works
 
@@ -76,7 +78,7 @@ The DMG contains the app, recording pill, model engine and voice CLI. Models and
 </p>
 
 - **Whisper** (Large v3 Turbo, whisper.cpp on Vulkan or Metal) turns your speech into text. From letting go of the key to typed text usually takes well under a second.
-- **Or Parakeet Ultra** (Moondream's post-trained NVIDIA Parakeet TDT 0.6B v3, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)), the faster engine: three to five times faster than Whisper, it runs on the graphics card or, without one, the processor, and recognizes 25 European languages on its own. Enabled vocabulary shelves help it recognize names even with cleanup and smart context off. Pick it during setup or on the **Dictate** page; switching takes effect right away and keeps both downloads. To decide between the two on your own voice, see [docs/speech-engines.md](docs/speech-engines.md). Parakeet v3 from earlier versions is replaced by Parakeet Ultra: the app downloads it once and removes the old files.
+- **Or Parakeet Ultra** (Moondream's post-trained NVIDIA Parakeet TDT 0.6B v3, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)), the faster engine: three to five times faster than Whisper, it runs on the graphics card or, without one, the processor, and recognizes 25 European languages on its own. Enabled vocabulary shelves help it recognize names even with cleanup and smart context off. Pick it during setup or on the **Talks** page; switching takes effect right away and keeps both downloads. To decide between the two on your own voice, see [docs/speech-engines.md](docs/speech-engines.md). Parakeet v3 from earlier versions is replaced by Parakeet Ultra: the app downloads it once and removes the old files.
 - **Cleanup** runs Gemma 4 in a separate helper process, `delulu-engine llm` (llama.cpp with Vulkan or Metal), with the topic and your vocabularies. E4B is the default. For lower memory use, open **Models → Cleanup**, download **Gemma 4 E2B** (3.35 GB) and click **Use** or, with cleanup off, **Select**. It may miss subtle edits. Both downloads stay on disk, and Delulu FM uses the same selection.
 - **Typing** uses the desktop’s remote-desktop portal on GNOME and Plasma. On Niri, Delulu checks that the original window still has focus before sending the configured paste shortcut. If typing is unavailable, paste the copied text yourself.
 - **The recording pill** is its own small program, `delulu-pill` (about 5 MB of memory, no GTK): a layer-shell overlay on Niri, KDE Plasma and wlroots desktops, an XWayland window on GNOME. If it cannot draw, the app's built-in GTK pill takes over.
@@ -106,6 +108,8 @@ Both models live on the graphics card. Process monitors such as htop show the cl
 
 On an Apple Silicon Mac, install the Xcode Command Line Tools, CMake, Rust 1.98 or later, and Bun with lockfile v2 support. Run `bun install --frozen-lockfile` then `bun run tauri build --bundles dmg`. The DMG lands in `target/release/bundle/dmg/`.
 
+On Linux, build packages with `bun run tauri build --bundles deb,rpm`. The app and its launcher are named Delulu. Tauri derives Linux package names from the product name, so `tauri.linux.conf.json` keeps the existing package ID for upgrades. The executable, portal ID, settings, model directory and autostart filename also stay stable. See [measurements and compatibility](docs/maintenance.md).
+
 On Linux you need Rust, Bun with lockfile v2 support, CMake, the GTK and WebKitGTK development libraries, ALSA, Vulkan headers, glslc, SPIRV-Headers and clang.
 
 ```sh
@@ -120,7 +124,7 @@ The log goes to the systemd user journal, so it never holds what you said: each 
 
 Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `bun run typecheck`, `bun test ui` and `bun run format:check`. Pushing a `vX.Y.Z` tag builds the packages and publishes the release, with notes from `docs/releases/<tag>.md`.
 
-The reel at the top is made in code: a canvas program draws every frame, a Python synthesizer writes the soundtrack from the same beat map, and `docs/reel/make.sh` rebuilds the MP4 and the WebP. See [docs/reel](docs/reel/README.md).
+The original dictation demo is made in code: a canvas program draws every frame, a Python synthesizer writes the soundtrack from the same beat map, and `docs/reel/make.sh` rebuilds the MP4 and the WebP. See [docs/reel](docs/reel/README.md).
 
 ## License
 
@@ -146,4 +150,4 @@ delulu speak --output /tmp/reply.wav --lang en --voice M2 'Saved, not played.'
 
 The voices are AI-generated. The model's [OpenRAIL-M licence](https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE) binds everything they say to its use restrictions, among them: no impersonation and no deception, and say that audio you share is machine generated.
 
-From v1.8.0, open **Settings → About → Check for updates**. Choose **Install update**, approve the system prompt if requested, then quit Delulu Talks from the tray and reopen it. If dictation runs in a separate daemon, restart that daemon too. Settings checks the latest stable GitHub release and verifies a signature bound to its version before installing. Apple Silicon updates replace the installed app bundle (copy it to Applications first). Debian, Fedora and Arch use the installed package format and require a working polkit agent.
+From v1.8.0, open **Settings → About → Check for updates**. Choose **Install update**, approve the system prompt if requested, then quit Delulu from the tray and reopen it. If dictation runs in a separate daemon, restart that daemon too. Settings checks the latest stable GitHub release and verifies a signature bound to its version before installing. Apple Silicon updates replace the installed app bundle (copy it to Applications first). Debian, Fedora and Arch use the installed package format and require a working polkit agent.

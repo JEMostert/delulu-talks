@@ -123,12 +123,15 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenError> {
             | FunctionFlags::SQLITE_DETERMINISTIC
             | FunctionFlags::SQLITE_DIRECTONLY,
         |ctx| {
-            let text = ctx.get_raw(0).as_str()?.to_lowercase();
-            Ok(ctx
-                .get_raw(1)
-                .as_str()?
-                .split_whitespace()
-                .all(|word| text.contains(word)))
+            let text = ctx.get_raw(0).as_str()?;
+            let terms = ctx.get_raw(1).as_str()?;
+            // Search terms are already lowercase. An exact ASCII hit survives
+            // Unicode lowercasing, even inside otherwise non-ASCII text.
+            if terms.is_ascii() && text.contains(terms) {
+                return Ok(true);
+            }
+            let folded = text.to_lowercase();
+            Ok(terms.split_whitespace().all(|word| folded.contains(word)))
         },
     )
     .map_err(open_error)?;
@@ -142,7 +145,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenError> {
         .map_err(open_error)?;
     if version > SCHEMA_VERSION {
         return Err(OpenError::Unavailable(format!(
-            "{} was made by a newer version of Delulu Talks (schema {version})",
+            "{} was made by a newer version of Delulu (schema {version})",
             path.display()
         )));
     }
@@ -258,10 +261,10 @@ pub(crate) fn search(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Vec<HistoryEntry>, StoreError> {
-    Ok(history_page(conn, query, None, 0, limit)?.entries)
+    HistoryQuery::new(query, None).entries(conn, 0, limit)
 }
 
-/// Both statements see the same snapshot. Only the matching page's text and
+/// Count and entries see the same snapshot. Only the matching page's text and
 /// raw transcript leave SQLite, even when a short search requires a scan.
 pub(crate) fn history_page(
     conn: &Connection,
@@ -270,63 +273,137 @@ pub(crate) fn history_page(
     offset: u32,
     limit: usize,
 ) -> Result<HistoryPage, StoreError> {
-    let (indexed, short) = search_words(query.unwrap_or(""));
-    let mut clauses = Vec::new();
-    let mut args = Vec::<Value>::new();
-    if let Some(start) = since {
-        clauses.push("created_at >= ?");
-        args.push(start.into());
+    let query = HistoryQuery::new(query, since);
+    if query.indexed && limit > 0 {
+        return query.indexed_page(conn, offset, limit);
     }
-    let source = if indexed.is_empty() {
-        "history"
-    } else {
-        clauses.push("history_fts MATCH ?");
-        args.push(match_expression(&indexed).into());
-        "history JOIN history_fts ON history_fts.rowid = history.seq"
-    };
-    if !short.is_empty() {
-        clauses.push("history_contains(history.text, ?)");
-        args.push(short.join(" ").to_lowercase().into());
-    }
-    let filter = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", clauses.join(" AND "))
-    };
     let tx = conn.unchecked_transaction().map_err(sql_error)?;
     let total: i64 = tx
-        .query_row(
-            &format!("SELECT count(*) FROM {source}{filter}"),
-            params_from_iter(&args),
-            |row| row.get(0),
-        )
+        .prepare_cached(&format!(
+            "SELECT count(*) FROM {}{}",
+            query.source, query.filter
+        ))
+        .and_then(|mut stmt| stmt.query_row(params_from_iter(&query.args), |row| row.get(0)))
         .map_err(sql_error)?;
     let total = u32::try_from(total).unwrap_or(u32::MAX);
     let entries = if offset >= total || limit == 0 {
         Vec::new()
     } else {
-        // For FTS results the time order may need a temporary sort. Sort
-        // just keys, so that even a large offset never spools private text.
-        let order = "ORDER BY created_at DESC, seq DESC";
-        let sql = if indexed.is_empty() {
-            format!("SELECT {ENTRY_COLUMNS} FROM history{filter} {order} LIMIT ? OFFSET ?")
-        } else {
-            format!(
-                "SELECT {ENTRY_COLUMNS} FROM history WHERE seq IN \
-                 (SELECT seq FROM {source}{filter} {order} LIMIT ? OFFSET ?) {order}"
-            )
-        };
-        args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
-        args.push(offset.into());
-        let mut statement = tx.prepare_cached(&sql).map_err(sql_error)?;
-        let rows = statement
-            .query_map(params_from_iter(&args), entry_from_row)
-            .map_err(sql_error)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?
+        query.entries(&tx, offset, limit)?
     };
     tx.commit().map_err(sql_error)?;
     Ok(HistoryPage { total, entries })
+}
+
+struct HistoryQuery {
+    indexed: bool,
+    source: &'static str,
+    filter: String,
+    args: Vec<Value>,
+}
+
+const ORDER: &str = "ORDER BY created_at DESC, seq DESC";
+
+impl HistoryQuery {
+    fn new(query: Option<&str>, since: Option<i64>) -> Self {
+        let (indexed, short) = search_words(query.unwrap_or(""));
+        let mut clauses = Vec::new();
+        let mut args = Vec::<Value>::new();
+        if let Some(start) = since {
+            clauses.push("created_at >= ?");
+            args.push(start.into());
+        }
+        let source = if indexed.is_empty() {
+            "history"
+        } else {
+            clauses.push("history_fts MATCH ?");
+            args.push(match_expression(&indexed).into());
+            "history JOIN history_fts ON history_fts.rowid = history.seq"
+        };
+        if !short.is_empty() {
+            clauses.push("history_contains(history.text, ?)");
+            args.push(short.join(" ").to_lowercase().into());
+        }
+        let filter = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+        Self {
+            indexed: !indexed.is_empty(),
+            source,
+            filter,
+            args,
+        }
+    }
+
+    fn bounds(&mut self, offset: u32, limit: usize) {
+        self.args
+            .push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+        self.args.push(offset.into());
+    }
+
+    fn entries(
+        mut self,
+        conn: &Connection,
+        offset: u32,
+        limit: usize,
+    ) -> Result<Vec<HistoryEntry>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        self.bounds(offset, limit);
+        let filter = self.filter;
+        let source = self.source;
+        let sql = if self.indexed {
+            format!(
+                "SELECT {ENTRY_COLUMNS} FROM history WHERE seq IN \
+                 (SELECT seq FROM {source}{filter} {ORDER} LIMIT ? OFFSET ?) {ORDER}"
+            )
+        } else {
+            format!("SELECT {ENTRY_COLUMNS} FROM history{filter} {ORDER} LIMIT ? OFFSET ?")
+        };
+        let mut statement = conn.prepare_cached(&sql).map_err(sql_error)?;
+        let rows = statement
+            .query_map(params_from_iter(&self.args), entry_from_row)
+            .map_err(sql_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)
+    }
+
+    fn indexed_page(
+        mut self,
+        conn: &Connection,
+        offset: u32,
+        limit: usize,
+    ) -> Result<HistoryPage, StoreError> {
+        self.bounds(offset, limit);
+        let filter = self.filter;
+        let source = self.source;
+        // A trigram query must visit every hit to order it by dictation time.
+        // Share that work with the count, carrying only keys through the sort.
+        // The left join supplies a total even for a page beyond the last hit.
+        let sql = format!(
+            "WITH hits AS MATERIALIZED (SELECT seq, created_at FROM {source}{filter}) \
+             SELECT {ENTRY_COLUMNS}, totals.n FROM (SELECT count(*) AS n FROM hits) totals \
+             LEFT JOIN history ON seq IN (SELECT seq FROM hits {ORDER} LIMIT ? OFFSET ?) {ORDER}"
+        );
+        let mut stmt = conn.prepare_cached(&sql).map_err(sql_error)?;
+        let mut rows = stmt
+            .query(params_from_iter(&self.args))
+            .map_err(sql_error)?;
+        let mut page = HistoryPage::default();
+        while let Some(row) = rows.next().map_err(sql_error)? {
+            if page.entries.is_empty() {
+                let total: i64 = row.get("n").map_err(sql_error)?;
+                page.total = u32::try_from(total).unwrap_or(u32::MAX);
+            }
+            if row.get_ref(0).map_err(sql_error)? != rusqlite::types::ValueRef::Null {
+                page.entries.push(entry_from_row(row).map_err(sql_error)?);
+            }
+        }
+        Ok(page)
+    }
 }
 
 /// Merges the full-text index so no old segment still holds the removed tokens,
@@ -433,4 +510,126 @@ pub(crate) fn save_vocabulary(
         Ok(())
     };
     save().map_err(sql_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+
+    #[test]
+    fn short_search_preserves_unicode_case_and_literal_punctuation() {
+        let temp = crate::test_support::TempDir::new();
+        let conn = open(&temp.data().join(DB_FILE)).unwrap();
+        for text in ["Kelvin É", "abc", "A+b!", "İstanbul", "é", "ÖÖ", "zz a b"] {
+            for query in ["k", "É", "a", "+b", "b!", "i", "ÖÖ", "zz a", "b a"] {
+                let terms = query.to_lowercase();
+                let actual: bool = conn
+                    .query_row("SELECT history_contains(?1, ?2)", [text, &terms], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                let expected = terms
+                    .split_whitespace()
+                    .all(|word| text.to_lowercase().contains(word));
+                assert_eq!(actual, expected, "{text} with {query}");
+            }
+        }
+    }
+
+    #[test]
+    fn limited_lists_stop_early_and_paged_fts_checks_each_candidate_once() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let temp = crate::test_support::TempDir::new();
+        let conn = open(&temp.data().join(DB_FILE)).unwrap();
+        conn.execute_batch(
+            "INSERT INTO history (id, created_at, text, language, model, audio_ms, stt_ms, total_ms)
+             VALUES ('first', 10, 'team', 'en', 'fixture', 1, 1, 1),
+                    ('newest', 20, 'team', 'en', 'fixture', 1, 1, 1),
+                    ('import', 10, 'team', 'en', 'fixture', 1, 1, 1);"
+        ).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        conn.create_scalar_function(
+            "history_contains",
+            2,
+            FunctionFlags::SQLITE_UTF8,
+            move |_| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        let recent = search(&conn, Some("te"), 1).unwrap();
+        assert_eq!(recent[0].id, "newest");
+        assert_eq!(calls.swap(0, Ordering::Relaxed), 1);
+        let page = history_page(&conn, Some("team te"), None, 1, 1).unwrap();
+        assert_eq!(page.total, 3);
+        assert_eq!(page.entries[0].id, "import");
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        let empty = history_page(&conn, Some("absent"), None, 0, 1).unwrap();
+        assert_eq!(empty.total, 0);
+        assert!(empty.entries.is_empty());
+    }
+
+    // Keep timings out of pass/fail criteria. Run with an optimized build,
+    // a private database and the same fixture before and after each change.
+    #[test]
+    #[ignore = "manual history performance check"]
+    fn history_timings() {
+        let temp = crate::test_support::TempDir::new();
+        let mut conn = open(&temp.data().join(DB_FILE)).unwrap();
+        let tx = conn.transaction().unwrap();
+        let body = "Prepare the deployment notes for the team. Review the meeting agenda and check each requested change before sending the summary. ".repeat(3);
+        for i in 0..12_000 {
+            let topic = if i % 23 == 0 { "Rust café" } else { "Project" };
+            let entry = HistoryEntry {
+                id: i.to_string(),
+                created_at: i / 2,
+                text: format!("{topic} {body}"),
+                raw: Some(body.clone()),
+                language: "en".into(),
+                model: "fixture".into(),
+                topic: None,
+                audio_ms: 100,
+                stt_ms: 20,
+                total_ms: 40,
+                cleanup_ms: None,
+            };
+            insert_entry(&tx, &entry).unwrap();
+        }
+        tx.commit().unwrap();
+        let measure = |label: &str, run: &dyn Fn()| {
+            run();
+            let mut timings = [Duration::ZERO; 15];
+            for time in &mut timings {
+                let start = Instant::now();
+                run();
+                *time = start.elapsed();
+            }
+            timings.sort_unstable();
+            eprintln!("{label} median {:?}", timings[timings.len() / 2]);
+        };
+        for (query, expected) in [
+            (None, 12_000),
+            (Some("te"), 12_000),
+            (Some("xy"), 0),
+            (Some("team"), 12_000),
+            (Some("cafe"), 522),
+            (Some("team te"), 12_000),
+        ] {
+            let page = history_page(&conn, query, None, 0, 50).unwrap();
+            assert_eq!(page.total, expected);
+            assert_eq!(page.entries.len(), expected.min(50) as usize);
+            measure(&format!("page {query:?}"), &|| {
+                black_box(history_page(&conn, query, None, 0, 50).unwrap());
+            });
+        }
+        measure("recent te", &|| {
+            black_box(search(&conn, Some("te"), 50).unwrap());
+        });
+    }
 }

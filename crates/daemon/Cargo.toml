@@ -2,7 +2,7 @@
 name = "delulu-daemon"
 version.workspace = true
 edition.workspace = true
-description = "The Delulu Talks daemon and its command line client."
+description = "The Delulu daemon and its command line client."
 
 # Named `delulud` for now: `crates/voice-cli` still ships the `delulu` binary
 # (speak/setup/install-model/status). The two merge when speech moves into the
