@@ -1,5 +1,7 @@
 //! `delulud`: the Delulu daemon and its command line client.
 
+mod mcp;
+
 use delulu_daemon::client::{Client, ClientError};
 use delulu_daemon::desktop::DesktopPlatform;
 use delulu_daemon::instance::{BindError, Instance};
@@ -23,6 +25,8 @@ commands:
                               and History. Quit the Delulu app first.
   tasks [JSON]                list local tasks or submit an Assistant request
                               (use @stdin to keep sensitive input out of argv)
+  mcp [grants]                serve MCP over stdio (status only by default;
+                              see delulud mcp --help for opt-in tools)
   stop-all                    emergency stop for all Assistant work
   state                       print the state snapshot as JSON
   toggle                      start or stop dictation
@@ -55,6 +59,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--demo" => parsed.demo = true,
             "--still" => parsed.still = true,
+            _ if parsed.command == "mcp" => parsed.rest.push(arg),
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             _ if parsed.command.is_empty() => parsed.command = arg,
             _ => parsed.rest.push(arg),
@@ -92,6 +97,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.command == "mcp" {
+        return mcp::serve(args.socket, &args.rest);
+    }
     let socket = match args
         .socket
         .clone()
