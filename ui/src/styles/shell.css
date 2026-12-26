@@ -175,8 +175,10 @@
 /* Dictation's state with the hotkey */
 .rail-status {
   display: flex;
+  /* A long hotkey moves below the word instead of cutting it off. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
   padding: 6px 8px 6px 10px;
   color: var(--ink-2);
@@ -184,7 +186,8 @@
   font-weight: 560;
 }
 .rail-phase {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  max-width: calc(100% - 16px);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

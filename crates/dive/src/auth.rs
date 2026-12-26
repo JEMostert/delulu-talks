@@ -14,6 +14,9 @@ use uuid::Uuid;
 const INVALID: &str =
     "Use the local T3 MCP address on this computer. Relay and pairing links cannot be used here.";
 const BAD_SERVER: &str = "T3 did not advertise a compatible local OAuth service.";
+/// Dive never pauses for approvals, so a narrower grant cannot work.
+pub const ACCESS: &str =
+    "Dive needs Full access to work without approvals. Connect again and choose Full access.";
 const DENIED: &str = "T3 authorization was declined or expired. Connect again.";
 
 // Limit all OAuth, browser and RPC traffic to the same loopback authority.
@@ -75,6 +78,19 @@ fn callback(request: &str, state: &str, issuer: &str) -> Option<Result<String>> 
     )
 }
 
+/// The last page of the sign-in. Static text only, never a request value.
+fn page(title: &str, text: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\
+         Connection: close\r\n\r\n<!doctype html><html lang=en><meta name=viewport content=\"width=device-width\">\
+         <title>{title}</title><style>body{{min-height:100vh;margin:0;display:grid;place-content:center;\
+         text-align:center;padding:24px;box-sizing:border-box;font:17px/1.5 system-ui,sans-serif;color:#eaf6ff;\
+         background:linear-gradient(#0d3d5a,#081f3a 50%,#030e1a)}}h1{{font-weight:500;margin:0 0 8px}}\
+         p{{margin:0;max-width:36ch;color:#b6d2e8}}</style><h1>{title}</h1><p>{text}</p>"
+    )
+}
+
 async fn wait_redirect(listener: TcpListener, state: &str, issuer: &str) -> Result<String> {
     loop {
         let (mut stream, _) = listener.accept().await.map_err(|_| DENIED)?;
@@ -93,10 +109,16 @@ async fn wait_redirect(listener: TcpListener, state: &str, issuer: &str) -> Resu
         let result = std::str::from_utf8(&bytes)
             .ok()
             .and_then(|s| callback(s, state, issuer));
-        let answer = if result.is_some() {
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\nReturn to Delulu to check the connection. You can close this tab."
-        } else {
-            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+        let answer = match &result {
+            Some(Ok(_)) => page(
+                "Back to Delulu",
+                "T3 Code approved the connection. Return to Delulu to finish. You can close this tab.",
+            ),
+            Some(Err(_)) => page(
+                "Not connected",
+                "T3 Code did not approve the connection. Return to Delulu to try again.",
+            ),
+            None => "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n".into(),
         };
         let _ = timeout(Duration::from_secs(1), stream.write_all(answer.as_bytes())).await;
         if let Some(result) = result {
@@ -137,6 +159,13 @@ pub fn runtime() -> Option<Runtime> {
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".t3")))?;
     let bytes = std::fs::read(base.join("userdata/server-runtime.json")).ok()?;
     let v: Value = serde_json::from_slice(&bytes).ok()?;
+    // T3 leaves this file behind when it closes.
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = v["pid"].as_u64() {
+        if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            return None;
+        }
+    }
     Some(Runtime {
         endpoint: local_endpoint(&format!("{}/mcp", v["origin"].as_str()?)).ok()?,
         directory: base,
@@ -253,7 +282,7 @@ pub async fn connect_with<G, F: std::future::Future<Output = Result<G>>>(
         Client::initialize(http, url, field(&credentials, "access_token")?.to_owned()).await?;
     if !can_operate(&credentials) {
         client.revoke().await;
-        return Err("Read only cannot start Dive conversations. Connect again and choose Supervised or Auto.".into());
+        return Err(ACCESS.into());
     }
     Ok(client)
 }

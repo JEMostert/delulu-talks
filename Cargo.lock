@@ -1367,6 +1367,7 @@ version = "1.9.0"
 dependencies = [
  "delulu-audio",
  "delulu-cleanup",
+ "delulu-computer",
  "delulu-daemon",
  "delulu-desktop",
  "delulu-dictation",

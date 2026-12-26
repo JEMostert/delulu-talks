@@ -45,6 +45,7 @@ pub(super) fn start(app: &AppHandle, d: &Dive, epoch: u64) -> Result<()> {
         s.view.error.clear();
         s.view.transcript.clear();
         s.view.continuous = true;
+        s.view.paused = false;
         s.voice_id += 1;
         (s.voice_id, pause)
     };

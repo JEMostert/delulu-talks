@@ -1,6 +1,7 @@
 //! Only assist the local server identified by T3's runtime. Neither the
 //! one-time credential nor the bearer token crosses the webview boundary.
 use super::*;
+use delulu_dive::Fault;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::{
@@ -13,6 +14,14 @@ use uuid::Uuid;
 const COPY: &str = "/usr/bin/wl-copy";
 const KEYRING: &str = "/usr/bin/secret-tool";
 const MANUAL: &str = "Could not prepare a code. Open T3 Code, then retry or use manual sign-in.";
+
+const SCOPES: [&str; 4] = [
+    "orchestration:read",
+    "orchestration:operate",
+    // T3 lets only a code that holds these two approve Full access.
+    "settings:write",
+    "source-control:write",
+];
 
 const RESTART: &str = "T3 Code was updated while open. Quit and reopen T3 Code, then try again.";
 
@@ -120,16 +129,39 @@ impl Local {
     }
 }
 
+/// The one-time code while its approval is pending. It stays in this process.
+/// The window only learns whether the code is still on the clipboard.
+pub(super) struct Code {
+    credential: String,
+    link: String,
+    clipboard: Mutex<Option<Child>>,
+}
+
+impl Code {
+    fn clipboard(&self) -> MutexGuard<'_, Option<Child>> {
+        self.clipboard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(super) fn status(&self) -> Option<&'static str> {
+        // wl-copy exits as soon as another app takes the clipboard.
+        match self.clipboard().as_mut()?.try_wait() {
+            Ok(None) => Some("copied"),
+            _ => Some("replaced"),
+        }
+    }
+}
+
 struct Pairing {
     server: Local,
     id: String,
-    clipboard: Option<Child>,
+    code: Option<Arc<Code>>,
 }
 
 impl Drop for Pairing {
     fn drop(&mut self) {
         // Release only our selection. Never clear a newer copy from another app.
-        self.clipboard.take();
+        if let Some(code) = &self.code {
+            code.clipboard().take();
+        }
         let mut cmd = self.server.cli("revoke");
         cmd.arg(&self.id).stdout(Stdio::null());
         let bundle = self.server.bundle.take();
@@ -140,7 +172,55 @@ impl Drop for Pairing {
     }
 }
 
-async fn copy_code(url: &str) -> Result<Pairing> {
+async fn clip(credential: &str) -> Result<Child> {
+    let mut child = Command::new(COPY)
+        .args(["--sensitive", "--foreground", "--type", "text/plain"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| MANUAL)?;
+    child
+        .stdin
+        .take()
+        .ok_or(MANUAL)?
+        .write_all(credential.as_bytes())
+        .await
+        .map_err(|_| MANUAL)?;
+    sleep(Duration::from_millis(120)).await;
+    if child.try_wait().map_err(|_| MANUAL)?.is_some() {
+        return Err("Could not copy the code. Try again, or use manual sign-in.".into());
+    }
+    Ok(child)
+}
+
+fn waiting(d: &Dive) -> Result<Arc<Code>> {
+    d.lock()
+        .code
+        .clone()
+        .ok_or_else(|| "That code is no longer valid. Connect again for a new one.".into())
+}
+
+pub(super) async fn recopy(d: &Dive) -> Result<()> {
+    let code = waiting(d)?;
+    let child = clip(&code.credential).await?;
+    // The approval can finish in the meantime. Its code must not come back.
+    if let Some(current) = code.clipboard().as_mut() {
+        *current = child;
+    }
+    Ok(())
+}
+
+pub(super) fn reopen(d: &Dive) -> Result<()> {
+    open(&waiting(d)?.link)
+}
+
+fn open(link: &str) -> Result<()> {
+    tauri_plugin_opener::open_url(link, None::<&str>)
+        .map_err(|_| "Could not open T3 authorization in the browser.".into())
+}
+
+async fn copy_code(url: &str, link: &str) -> Result<Pairing> {
     let mut server = local(url).ok_or(MANUAL)?;
     if server.previous {
         server.bundle = Some(server.running_bundle().ok_or(RESTART)?);
@@ -150,17 +230,8 @@ async fn copy_code(url: &str) -> Result<Pairing> {
         server
             .cli("create")
             .stderr(Stdio::piped())
-            .args([
-                "--scope",
-                "orchestration:read",
-                "--scope",
-                "orchestration:operate",
-                "--label",
-                "Delulu",
-                "--ttl",
-                "5m",
-                "--json",
-            ])
+            .args(SCOPES.iter().flat_map(|scope| ["--scope", scope]))
+            .args(["--label", "Delulu", "--ttl", "5m", "--json"])
             .output(),
     )
     .await
@@ -178,44 +249,31 @@ async fn copy_code(url: &str) -> Result<Pairing> {
         return Err(MANUAL.into());
     }
     #[derive(Deserialize)]
-    struct Code {
+    struct Issued {
         id: String,
         credential: String,
         scopes: Vec<String>,
     }
-    let code: Code = serde_json::from_slice(&output.stdout).map_err(|_| MANUAL)?;
+    let code: Issued = serde_json::from_slice(&output.stdout).map_err(|_| MANUAL)?;
     let mut pairing = Pairing {
         server,
         id: code.id,
-        clipboard: None,
+        code: None,
     };
     if code.credential.is_empty()
-        || code.scopes.len() != 2
-        || !["orchestration:read", "orchestration:operate"]
+        || code.scopes.len() != SCOPES.len()
+        || !SCOPES
             .iter()
             .all(|scope| code.scopes.iter().any(|s| s == scope))
     {
         return Err(MANUAL.into());
     }
-    let mut child = Command::new(COPY)
-        .args(["--sensitive", "--foreground", "--type", "text/plain"])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| MANUAL)?;
-    child
-        .stdin
-        .take()
-        .ok_or(MANUAL)?
-        .write_all(code.credential.as_bytes())
-        .await
-        .map_err(|_| MANUAL)?;
-    sleep(Duration::from_millis(120)).await;
-    if child.try_wait().map_err(|_| MANUAL)?.is_some() {
-        return Err("Could not copy a sign-in code. Use manual sign-in.".into());
-    }
-    pairing.clipboard = Some(child);
+    let child = clip(&code.credential).await?;
+    pairing.code = Some(Arc::new(Code {
+        credential: code.credential,
+        link: link.into(),
+        clipboard: Mutex::new(Some(child)),
+    }));
     Ok(pairing)
 }
 
@@ -295,12 +353,18 @@ pub(super) fn forget() -> Result<()> {
     Ok(())
 }
 
+/// T3's ID for the server at this address, as used in its thread links.
+pub(super) fn environment(url: &str) -> Option<String> {
+    Some(local(url)?.environment)
+}
+
 pub(super) fn discover(d: &Dive) {
+    let url = delulu_dive::discover().unwrap_or_default();
     let mut s = d.lock();
+    s.view.running = !url.is_empty();
     if s.auth.is_some() || s.t3.is_some() {
         return;
     }
-    let url = delulu_dive::discover().unwrap_or_default();
     let server = local(&url);
     s.view.endpoint = url.clone();
     s.view.assisted = server.is_some()
@@ -308,11 +372,14 @@ pub(super) fn discover(d: &Dive) {
         && std::env::var_os("WAYLAND_DISPLAY").is_some();
     s.view.keyring = server.is_some() && Path::new(KEYRING).is_file();
     let saved = Binding::read();
+    s.view.saved = saved.is_some();
     s.view.remembered = saved
         .as_ref()
         .zip(server.as_ref())
         .is_some_and(|(b, l)| b.matches(&url, l));
-    if s.view.remembered && !s.tried_restore {
+    // T3 may still be starting. Keep trying quietly while it is.
+    let again = s.retry_at.is_some_and(|t| Instant::now() >= t);
+    if s.view.remembered && (!s.tried_restore || again) {
         begin(d, &mut s, url, false, true, saved);
     }
 }
@@ -328,6 +395,7 @@ pub(super) fn connect(d: &Dive, url: String, assisted: bool, remember: bool) -> 
     }
     forget()?;
     s.view.remembered = false;
+    s.view.saved = false;
     begin(d, &mut s, url, assisted, remember, None);
     Ok(())
 }
@@ -367,6 +435,8 @@ fn begin(
     saved: Option<Binding>,
 ) {
     s.tried_restore = true;
+    s.retry_at = None;
+    s.code = None;
     s.view.error.clear();
     s.view.endpoint = url.clone();
     s.view.connecting = true;
@@ -388,22 +458,25 @@ fn begin(
                     }
                     delulu_dive::resume(&url, token).await?
                 } else {
-                    delulu_dive::connect_with(&url, |link| async {
-                        let guard = if assisted {
-                            Some(copy_code(&url).await?)
-                        } else {
-                            None
-                        };
-                        {
-                            let mut state = d.lock();
-                            if !current(&state) {
-                                return Err("Connection cancelled.".into());
+                    delulu_dive::connect_with(&url, |link| {
+                        let (url, d) = (&url, &d);
+                        async move {
+                            let guard = if assisted {
+                                Some(copy_code(url, &link).await?)
+                            } else {
+                                None
+                            };
+                            {
+                                let mut state = d.lock();
+                                if !current(&state) {
+                                    return Err("Connection cancelled.".into());
+                                }
+                                state.approval_started = Some(Instant::now());
+                                state.code = guard.as_ref().and_then(|g| g.code.clone());
                             }
-                            state.approval_started = Some(Instant::now());
+                            open(&link)?;
+                            Ok(guard)
                         }
-                        tauri_plugin_opener::open_url(link, None::<&str>)
-                            .map_err(|_| "Could not open T3 authorization in the browser.")?;
-                        Ok(guard)
                     })
                     .await?
                 };
@@ -411,16 +484,18 @@ fn begin(
                 if saved.is_none() {
                     pending.client = Some(client.clone());
                 }
-                let (providers, automatic) = client.catalog().await?;
+                let (providers, full) = client.catalog().await?;
+                if !full {
+                    // An older sign-in with less access. Replace it.
+                    pending.client = Some(client);
+                    return Err(delulu_dive::ACCESS.into());
+                }
                 if providers.is_empty() {
                     return Err(
                         "No models available. Enable a provider in T3 and reconnect.".into(),
                     );
                 }
-                let mut profile = threads::load(&url, &providers);
-                if let Some(p) = &mut profile {
-                    p.automatic &= automatic;
-                }
+                let profile = threads::load(&url, &providers);
                 let mut binding = saved;
                 if remember && binding.is_none() {
                     if let Some(server) = local(&url) {
@@ -435,7 +510,7 @@ fn begin(
                         }
                     }
                 }
-                Ok((client, providers, automatic, profile, binding))
+                Ok((client, providers, profile, binding))
             }
             .await;
             let mut s = d.lock();
@@ -445,9 +520,10 @@ fn begin(
             s.auth = None;
             s.view.connecting = false;
             s.approval_started = None;
+            s.code = None;
             let restored = std::mem::take(&mut s.view.restoring);
             match result {
-                Ok((client, providers, automatic, profile, binding)) => {
+                Ok((client, providers, profile, binding)) => {
                     s.view.remembered = binding.is_some_and(|b| {
                         if restored || b.publish().is_some() {
                             pending.binding = None;
@@ -456,15 +532,25 @@ fn begin(
                             false
                         }
                     });
-                    s.view.captions = true;
+                    s.view.saved = s.view.remembered;
                     s.view.providers = providers;
-                    s.view.allow_automatic = automatic;
                     s.view.profile = profile;
                     pending.client = None;
                     s.t3 = Some(client);
                     s.view.t3 = true;
                 }
-                Err(e) => s.view.error = e,
+                Err(e) if restored && e == Fault::Offline.to_string() => {
+                    s.retry_at = Some(Instant::now() + Duration::from_secs(5));
+                }
+                Err(e) => {
+                    // Neither can work again, so do not offer to retry them.
+                    if restored && (e == delulu_dive::ACCESS || e == Fault::Auth.to_string()) {
+                        let _ = forget();
+                        s.view.remembered = false;
+                        s.view.saved = false;
+                    }
+                    s.view.error = e
+                }
             }
         })
         .abort_handle(),
@@ -496,16 +582,18 @@ mod tests {
         assert!(!binding.matches(&binding.endpoint, &server));
     }
 
-    #[test]
-    fn supervised_grant_cannot_be_upgraded_by_a_webview_request() {
+    #[tokio::test]
+    async fn a_code_never_returns_to_the_clipboard_after_the_sign_in() {
         let d = Dive::default();
-        let profile = Profile {
-            automatic: true,
-            ..Default::default()
-        };
-        assert!(threads::configure(&d, profile)
-            .unwrap_err()
-            .contains("Auto"));
-        assert!(d.lock().view.profile.is_none());
+        assert!(recopy(&d).await.unwrap_err().contains("no longer valid"));
+        let code = Arc::new(Code {
+            credential: String::new(),
+            link: String::new(),
+            clipboard: Mutex::new(None),
+        });
+        assert_eq!(code.status(), None);
+        d.lock().code = Some(code);
+        d.lock().reset();
+        assert!(reopen(&d).is_err());
     }
 }

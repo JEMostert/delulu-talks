@@ -8,7 +8,7 @@ mod threads;
 
 use crate::assistant;
 use delulu_dive::{Card, Choice, Client, Provider, Result, Run};
-pub(crate) use media::{meter, preempt};
+pub(crate) use media::{meter, preempt, resume_after};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -43,17 +43,21 @@ pub(crate) enum Request {
     Retry,
     Disconnect,
     Forget,
+    Halt,
+    Recopy,
+    Reopen,
+    Launch,
+    Review,
     Send {
         local: bool,
         text: String,
     },
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Profile {
     conversation: Choice,
     action: Choice,
-    automatic: bool,
     pause_ms: u32,
 }
 
@@ -77,6 +81,7 @@ pub(crate) struct Snapshot {
     reply: String,
     messages: Vec<Message>,
     continuous: bool,
+    paused: bool,
     profile: Option<Profile>,
     providers: Vec<Provider>,
     card: Option<local::Card>,
@@ -88,10 +93,12 @@ pub(crate) struct Snapshot {
     connecting: bool,
     assisted: bool,
     approval_seconds: Option<u64>,
+    code: Option<&'static str>,
+    running: bool,
+    saved: bool,
     keyring: bool,
     remembered: bool,
     restoring: bool,
-    allow_automatic: bool,
     t3: bool,
     endpoint: String,
     main: Option<String>,
@@ -111,6 +118,8 @@ struct State {
     overlay: Option<AbortHandle>,
     auth: Option<AbortHandle>,
     tried_restore: bool,
+    retry_at: Option<Instant>,
+    code: Option<Arc<pairing::Code>>,
     approval_started: Option<Instant>,
     t3: Option<Arc<Client>>,
     runs: [Option<Run>; 2],
@@ -157,6 +166,7 @@ impl State {
             approval_seconds: self
                 .approval_started
                 .map(|t| 300u64.saturating_sub(t.elapsed().as_secs())),
+            code: self.code.as_ref().and_then(|c| c.status()),
             main_approval: self.approvals[0],
             companion_approval: self.approvals[1],
             ..self.view.clone()
@@ -165,6 +175,7 @@ impl State {
     fn clear_audio(&mut self) -> Option<u64> {
         let recording = self.listening || self.transcribing;
         self.view.continuous = false;
+        self.view.paused = false;
         self.hearing = false;
         self.listening = false;
         self.transcribing = false;
@@ -180,6 +191,7 @@ impl State {
             task.abort()
         }
         self.approval_started = None;
+        self.code = None;
         self.lanes = Default::default();
         self.local = None;
         self.approvals = [false; 2];
@@ -189,12 +201,11 @@ impl State {
         *v = Snapshot {
             t3: self.t3.is_some(),
             remembered: v.remembered,
-            allow_automatic: v.allow_automatic,
-            endpoint: if self.t3.is_some() {
-                std::mem::take(&mut v.endpoint)
-            } else {
-                String::new()
-            },
+            running: v.running,
+            saved: v.saved,
+            assisted: v.assisted,
+            keyring: v.keyring,
+            endpoint: std::mem::take(&mut v.endpoint),
             profile: v.profile.take(),
             providers: std::mem::take(&mut v.providers),
             main: v.main.take(),
@@ -205,8 +216,15 @@ impl State {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Dive(Arc<Mutex<State>>);
+impl Default for Dive {
+    fn default() -> Self {
+        let mut state = State::default();
+        state.view.captions = true;
+        Self(Arc::new(Mutex::new(state)))
+    }
+}
 impl Dive {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
@@ -223,7 +241,7 @@ impl Dive {
 pub(crate) fn desktop_listening(app: &AppHandle) -> bool {
     let d = session(app);
     let s = d.lock();
-    s.view.continuous && s.view.overlay
+    (s.view.continuous || s.view.paused) && s.view.overlay
 }
 fn session(app: &AppHandle) -> Dive {
     app.state::<Dive>().inner().clone()
@@ -247,6 +265,24 @@ pub(crate) fn end(app: &AppHandle) {
         }
     }
     let _ = app.emit("dive-changed", ());
+}
+
+/// Bring T3 Code forward because the user pressed a button for it.
+async fn navigate(thread: Option<String>) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return tokio::task::spawn_blocking(move || match thread {
+        Some(link) => delulu_computer::navigate::thread(&link),
+        None => delulu_computer::navigate::go("T3 Code"),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(drop)
+    .map_err(|e| format!("Open T3 Code yourself to continue. {e}"));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = thread;
+        Err("Open T3 Code to continue.".into())
+    }
 }
 
 async fn guard(app: &AppHandle) -> Result<u64> {
@@ -304,15 +340,51 @@ async fn start(app: &AppHandle, d: &Dive) -> Result<()> {
     Ok(())
 }
 
+/// One press starts the session, shows the pearl and opens the microphone.
+/// Losing the race with End or Stop all ends quietly without listening.
+async fn show_pearl(app: &AppHandle, d: &Dive) -> Result<()> {
+    start(app, d).await?;
+    for _ in 0..50 {
+        {
+            let s = d.lock();
+            if !s.view.active
+                || s.view.overlay
+                || s.overlay.as_ref().is_none_or(|t| t.is_finished())
+            {
+                break;
+            }
+        }
+        sleep(Duration::from_millis(80)).await;
+    }
+    // Right after launch the speech model is still loading.
+    for _ in 0..100 {
+        if assistant::idle(app) || !d.lock().view.active {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
     let d = session(&app);
+    match &request {
+        Request::Listen | Request::Continuous => show_pearl(&app, &d).await?,
+        Request::Send { .. } | Request::Check => start(&app, &d).await?,
+        _ => {}
+    }
     match request {
         Request::Status => pairing::discover(&d),
         Request::Retry => {
             d.lock().tried_restore = false;
             pairing::discover(&d);
         }
+        Request::Recopy => pairing::recopy(&d).await?,
+        Request::Reopen => pairing::reopen(&d)?,
+        Request::Launch => navigate(None).await?,
+        Request::Review => navigate(Some(threads::question(&d)?)).await?,
+        Request::Halt => threads::halt(&app, &d),
         Request::Configure { profile } => threads::configure(&d, profile)?,
         Request::Start => start(&app, &d).await?,
         Request::End => end(&app),
@@ -324,7 +396,10 @@ pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
             remember,
         } => pairing::connect(&d, url, assisted, remember)?,
         Request::Forget => threads::detach(&d, false)?,
-        Request::Disconnect => threads::detach(&d, true)?,
+        Request::Disconnect => {
+            threads::detach(&d, true)?;
+            pairing::discover(&d);
+        }
         op => {
             let epoch = {
                 let s = d.lock();

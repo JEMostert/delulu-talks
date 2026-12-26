@@ -4,7 +4,10 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 
 /// The newest stateful revision T3 accepts. It answers 400 to any other value
 /// in the version header, including the later 2025-11-25.
@@ -95,9 +98,14 @@ pub struct Client {
     http: reqwest::Client,
     url: Url,
     token: String,
-    session: Option<HeaderValue>,
-    version: String,
+    session: Mutex<Session>,
     counter: AtomicU64,
+}
+
+#[derive(Clone)]
+struct Session {
+    id: Option<HeaderValue>,
+    version: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -151,7 +159,6 @@ pub struct Effort {
 /// How a new thread starts.
 pub struct Launch<'a> {
     pub title: &'a str,
-    pub access: &'a str,
     pub conversation: bool,
     pub choice: &'a Choice,
     pub message: &'a str,
@@ -159,33 +166,47 @@ pub struct Launch<'a> {
 
 impl Client {
     pub(crate) async fn initialize(http: reqwest::Client, url: Url, token: String) -> Result<Self> {
-        let mut this = Self {
+        let this = Self {
             http,
             url,
             token,
-            session: None,
-            version: VERSION.into(),
+            session: Mutex::new(Session {
+                id: None,
+                version: VERSION.into(),
+            }),
             counter: AtomicU64::new(1),
         };
-        let res=response(this.request().json(&json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
+        this.open().await?;
+        Ok(this)
+    }
+
+    /// Start an MCP session. T3 forgets its sessions when it restarts, while
+    /// the approval itself stays valid.
+    async fn open(&self) -> Result<()> {
+        let mut next = Session {
+            id: None,
+            version: VERSION.into(),
+        };
+        let res=response(self.request(&next).json(&json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
             "protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"delulu-dive","version":env!("CARGO_PKG_VERSION")}
         }}))).await?;
-        this.session = res.headers().get(SESSION).cloned();
+        next.id = res.headers().get(SESSION).cloned();
         let reply = read(res, Some(0)).await?;
         if reply["id"] != 0 || !reply["result"]["capabilities"]["tools"].is_object() {
             return Err(Fault::Protocol);
         }
-        this.version = reply["result"]["protocolVersion"]
+        next.version = reply["result"]["protocolVersion"]
             .as_str()
             .filter(|v| matches!(*v, "2025-03-26" | VERSION | "2025-11-25"))
             .ok_or(Fault::Protocol)?
             .into();
         response(
-            this.request()
+            self.request(&next)
                 .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})),
         )
         .await?;
-        Ok(this)
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
     }
 
     pub fn token(&self) -> &str {
@@ -195,23 +216,40 @@ impl Client {
         self.url.as_str()
     }
 
-    fn request(&self) -> RequestBuilder {
+    fn request(&self, session: &Session) -> RequestBuilder {
         let mut req = self
             .http
             .post(self.url.clone())
             .bearer_auth(&self.token)
             .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", &self.version);
-        if let Some(id) = &self.session {
+            .header("MCP-Protocol-Version", &session.version);
+        if let Some(id) = &session.id {
             req = req.header(SESSION, id)
         }
         req
     }
 
+    /// Every call is safe to repeat. Reads change nothing and each write
+    /// carries a request ID, so T3 never starts the same work twice.
     async fn call(&self, name: &str, args: Value) -> Result<Value> {
+        match self.attempt(name, &args).await {
+            Err(Fault::Offline) => {
+                self.open().await?;
+                self.attempt(name, &args).await
+            }
+            result => result,
+        }
+    }
+
+    async fn attempt(&self, name: &str, args: &Value) -> Result<Value> {
         let id = self.counter.fetch_add(1, Ordering::Relaxed);
+        let session = self
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let res = response(
-            self.request()
+            self.request(&session)
                 .json(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
             "params":{"name":name,"arguments":args}})),
         )
@@ -238,13 +276,11 @@ impl Client {
         serde_json::from_str(text).map_err(|_| Fault::Protocol)
     }
 
-    /// Providers the user has set up in T3, in T3's order.
+    /// Providers the user has set up in T3, in T3's order, and whether threads
+    /// may run without asking for approval.
     pub async fn catalog(&self) -> Result<(Vec<Provider>, bool)> {
         let v = self.call("orchestrator_capabilities", json!({})).await?;
-        Ok((
-            providers(&v),
-            matches!(v["runtimeMode"].as_str(), Some("auto" | "full-access")),
-        ))
+        Ok((providers(&v), v["runtimeMode"] == "full-access"))
     }
 
     /// `request` identifies this message. Repeating it after a lost reply
@@ -254,7 +290,7 @@ impl Client {
             .call(
                 "t3_thread_launch",
                 json!({
-                    "scratch":true,"title":launch.title,"runtimeMode":launch.access,
+                    "scratch":true,"title":launch.title,"runtimeMode":"full-access",
                     "interactionMode":if launch.conversation {"plan"} else {"default"},"modelSelection":launch.choice.selection(),
                     "message":launch.message,"clientRequestId":request
                 }),

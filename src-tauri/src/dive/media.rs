@@ -18,6 +18,58 @@ pub(crate) fn preempt(app: &AppHandle) {
     }
 }
 
+/// Live listening the user started comes back once the microphone is free.
+/// Call before `preempt` and run the result after it. Stop, End, a lock and
+/// Stop all clear the pause, so none of them can reopen the microphone.
+pub(crate) fn resume_after(app: &AppHandle) -> Option<impl FnOnce()> {
+    let d = app.try_state::<Dive>()?.inner().clone();
+    {
+        let s = d.lock();
+        if !s.view.active || !(s.view.continuous || s.view.paused) {
+            return None;
+        }
+    }
+    let app = app.clone();
+    Some(move || {
+        let Some((epoch, id)) = pause(&mut d.lock()) else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            let mut quiet = 0;
+            // Idle twice in a row: never slip in between recording and typing.
+            while quiet < 2 {
+                sleep(Duration::from_millis(300)).await;
+                if !waiting(&d.lock(), epoch, id) {
+                    return;
+                }
+                quiet = if assistant::idle(&app) { quiet + 1 } else { 0 };
+            }
+            if !waiting(&d.lock(), epoch, id) {
+                return;
+            }
+            if let Err(message) = continuous::start(&app, &d, epoch) {
+                d.update(epoch, |s| {
+                    if waiting(s, epoch, id) {
+                        s.view.paused = false;
+                        s.view.error = message;
+                    }
+                });
+            }
+        });
+    })
+}
+fn pause(s: &mut State) -> Option<(u64, u64)> {
+    if !s.view.active {
+        return None;
+    }
+    s.view.paused = true;
+    s.voice_id += 1;
+    Some((s.epoch, s.voice_id))
+}
+fn waiting(s: &State, epoch: u64, id: u64) -> bool {
+    s.live(epoch) && s.view.paused && s.voice_id == id
+}
+
 /// Called under the shared recorder lock. A delayed start after Stop all or a
 /// dictation takeover must never reopen the microphone.
 pub(crate) fn meter(app: &AppHandle, id: u64) -> Result<Box<dyn Fn(f32) + Send>> {
@@ -121,7 +173,7 @@ fn cue(s: &State) -> String {
         match s.phase() {
             "listening" => "Listening",
             "attention" if !s.view.transcript.is_empty() => "Review your words in Dive",
-            "attention" => "Review the request in T3",
+            "attention" => "I have a question in T3 Code",
             "thinking" if s.transcribing => "Transcribing",
             "thinking" => "Thinking",
             "working" => "Working",
@@ -130,7 +182,9 @@ fn cue(s: &State) -> String {
         }
     };
     let level = (s.view.level * 100.).round() / 100.;
-    let label = if s.view.continuous {
+    let label = if s.view.paused {
+        "Paused while you dictate".to_string()
+    } else if s.view.continuous {
         if label.is_empty() || label == "Listening" {
             "Mic on".to_string()
         } else {
@@ -206,7 +260,7 @@ pub(super) async fn overlay(app: AppHandle, epoch: u64) {
         }
         let lost = s.view.overlay;
         s.view.overlay = false;
-        if lost && (s.listening || s.view.continuous) {
+        if lost && (s.listening || s.view.continuous || s.view.paused) {
             s.view.error = "The desktop pearl closed. Recording stopped.".into();
             s.clear_audio()
         } else {
@@ -254,5 +308,23 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&cue(&s)).unwrap()["label"],
             "Mic on"
         );
+    }
+    #[test]
+    fn listening_resumes_after_dictation_unless_it_was_stopped() {
+        let mut s = State::default();
+        s.view.active = true;
+        s.view.continuous = true;
+        s.clear_audio();
+        let (epoch, id) = pause(&mut s).unwrap();
+        assert!(waiting(&s, epoch, id) && !s.view.continuous);
+        // A second dictation replaces the first wait.
+        let next = pause(&mut s).unwrap();
+        assert!(!waiting(&s, epoch, id) && waiting(&s, next.0, next.1));
+        s.clear_audio();
+        assert!(!waiting(&s, next.0, next.1));
+        let (epoch, id) = pause(&mut s).unwrap();
+        s.reset();
+        assert!(!waiting(&s, epoch, id));
+        assert!(pause(&mut s).is_none());
     }
 }

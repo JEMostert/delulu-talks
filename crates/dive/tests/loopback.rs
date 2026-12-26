@@ -103,7 +103,7 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                     a["modelSelection"]["model"],
                                     if rpc == 3 { "tools" } else { "talk" }
                                 );
-                                assert_eq!(a["runtimeMode"], "approval-required");
+                                assert_eq!(a["runtimeMode"], "full-access");
                                 assert_eq!(
                                     a["interactionMode"],
                                     if rpc == 3 { "default" } else { "plan" }
@@ -197,7 +197,6 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
         .launch(
             Launch {
                 title: "work",
-                access: "approval-required",
                 conversation: false,
                 choice: &Choice {
                     model: "tools".into(),
@@ -214,7 +213,6 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
         .launch(
             Launch {
                 title: "conversation",
-                access: "approval-required",
                 conversation: true,
                 choice: &Choice {
                     model: "talk".into(),
@@ -238,5 +236,52 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
     );
     client.interrupt(&main).await.unwrap();
     client.revoke().await;
+    server.await.unwrap();
+}
+
+/// T3 forgets its MCP sessions on a restart. The approval stays valid, so the
+/// next request must open a new session and repeat itself under the same ID.
+#[tokio::test]
+async fn a_restarted_server_does_not_end_the_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut session = 0;
+        let mut requests = Vec::new();
+        while requests.len() < 2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let (_, header, body) = request(&mut stream).await;
+            let v: Value = serde_json::from_str(&body).unwrap();
+            let (status, value) = match v["method"].as_str().unwrap() {
+                "initialize" => {
+                    session += 1;
+                    assert!(!header.contains("mcp-session-id"));
+                    (
+                        "200 OK",
+                        json!({"jsonrpc":"2.0","id":0,"result":{"capabilities":{"tools":{}},"protocolVersion":"2025-06-18"}}),
+                    )
+                }
+                "notifications/initialized" => ("202 Accepted", json!({})),
+                _ => {
+                    requests.push(v["params"]["arguments"]["clientRequestId"].clone());
+                    if requests.len() == 1 {
+                        ("404 Not Found", json!({"error":"Unknown session"}))
+                    } else {
+                        assert!(header.contains("mcp-session-id: s2"));
+                        (
+                            "200 OK",
+                            json!({"jsonrpc":"2.0","id":v["id"],"result":{"structuredContent":{"threadId":"t","runId":"r"}}}),
+                        )
+                    }
+                }
+            };
+            let text = value.to_string();
+            let reply = format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nMcp-Session-Id: s{session}\r\nContent-Length: {}\r\n\r\n{text}", text.len());
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        }
+        assert_eq!(requests, ["same", "same"]);
+    });
+    let client = delulu_dive::resume(&endpoint, "fake".into()).await.unwrap();
+    assert_eq!(client.send("t", "hello", "same").await.unwrap().id, "r");
     server.await.unwrap();
 }

@@ -1,5 +1,5 @@
 use super::*;
-use delulu_dive::{prompt, Launch, Reply, Update};
+use delulu_dive::{prompt, Fault, Launch, Reply, Update};
 
 pub(super) fn detach(d: &Dive, disconnect: bool) -> Result<()> {
     let mut s = d.lock();
@@ -15,15 +15,16 @@ pub(super) fn detach(d: &Dive, disconnect: bool) -> Result<()> {
         if !s.view.restoring {
             pairing::forget()?;
             s.view.remembered = false;
+            s.view.saved = false;
         }
         s.view.restoring = false;
         s.approval_started = None;
-        s.view.allow_automatic = false;
+        s.code = None;
+        s.retry_at = None;
         if let Some(task) = s.auth.take() {
             task.abort()
         }
         s.view.connecting = false;
-        s.view.captions = false;
         s.view.t3 = false;
         s.view.profile = None;
         s.view.providers.clear();
@@ -55,8 +56,67 @@ pub(super) fn interrupt(app: AppHandle, client: Arc<Client>, run: Run) {
     });
 }
 
+/// Stop the current job and anything queued behind it. The conversation and
+/// live listening carry on.
+pub(super) fn halt(app: &AppHandle, d: &Dive) {
+    let mut s = d.lock();
+    if s.view.busy {
+        stop_work(app, &mut s);
+        remember(
+            &mut s,
+            false,
+            "I stopped that. Some of it may already be done.",
+            None,
+        );
+    }
+}
+fn stop_work(app: &AppHandle, s: &mut State) {
+    s.work_id += 1;
+    s.lanes[0].clear();
+    s.view.busy = false;
+    s.approvals[0] = false;
+    if let (Some(run), Some(client)) = (s.runs[0].take(), s.t3.clone()) {
+        interrupt(app.clone(), client, run)
+    }
+}
+
+/// The link of the thread that waits for an answer from the user.
+pub(super) fn question(d: &Dive) -> Result<String> {
+    let s = d.lock();
+    let thread = if s.approvals[1] {
+        &s.view.companion
+    } else {
+        &s.view.main
+    };
+    let thread = thread.as_ref().ok_or("There is no open question.")?;
+    let environment =
+        pairing::environment(&s.view.endpoint).ok_or("Open T3 Code to answer the question.")?;
+    Ok(format!("t3-thread://v2/{environment}/{thread}"))
+}
+
+/// T3 no longer accepts the saved approval. Only a new sign-in can help, so
+/// go back to that step instead of failing every request.
+fn sign_out(s: &mut State) {
+    let _ = pairing::forget();
+    s.t3 = None;
+    s.lanes = Default::default();
+    let v = &mut s.view;
+    v.t3 = false;
+    v.remembered = false;
+    v.saved = false;
+    v.profile = None;
+    v.providers.clear();
+    v.main = None;
+    v.companion = None;
+}
+
 fn occupied(s: &State) -> bool {
-    s.view.busy || s.view.companion_busy || s.view.continuous || s.listening || s.transcribing
+    s.view.busy
+        || s.view.companion_busy
+        || s.view.continuous
+        || s.view.paused
+        || s.listening
+        || s.transcribing
 }
 
 fn valid(profile: &Profile, providers: &[Provider]) -> bool {
@@ -93,9 +153,6 @@ pub(super) fn configure(d: &Dive, profile: Profile) -> Result<()> {
     if occupied(&s) {
         return Err("Stop listening and wait for the reply before changing models.".into());
     }
-    if profile.automatic && !s.view.allow_automatic {
-        return Err("Connect with Auto in T3 to enable automatic actions.".into());
-    }
     if !s.view.t3 || !valid(&profile, &s.view.providers) {
         return Err("Choose both models from the connected T3 server.".into());
     }
@@ -109,11 +166,11 @@ pub(super) fn configure(d: &Dive, profile: Profile) -> Result<()> {
         Ok(())
     };
     write().map_err(|_| "Could not save your model choices.")?;
-    if s.view.profile.as_ref().is_none_or(|old| {
-        old.action != profile.action
-            || old.automatic != profile.automatic
-            || old.conversation != profile.conversation
-    }) {
+    if s.view
+        .profile
+        .as_ref()
+        .is_none_or(|old| old.action != profile.action || old.conversation != profile.conversation)
+    {
         s.view.main = None;
         s.view.companion = None;
         s.view.messages.clear();
@@ -242,7 +299,11 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
             if !current(&s, epoch, i, work) {
                 return;
             }
-            let Some(turn) = s.lanes[i].pop_front() else {
+            let turn = match (&s.t3, &s.view.profile) {
+                (Some(_), Some(_)) => s.lanes[i].pop_front(),
+                _ => None,
+            };
+            let Some(turn) = turn else {
                 if talk {
                     s.view.companion_busy = false
                 } else {
@@ -288,11 +349,6 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
                                 &profile.action
                             },
                             conversation: talk,
-                            access: if !talk && profile.automatic {
-                                "auto"
-                            } else {
-                                "approval-required"
-                            },
                             message: &format!("{instructions}\n\n{message}"),
                         },
                         &request,
@@ -328,6 +384,7 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
                             s.approvals[i] = matches!(update, Update::Approval)
                         }
                     }
+                    Err(Fault::Auth) => return Err(Fault::Auth.into()),
                     Err(e) => {
                         failures += 1;
                         if failures >= 3 {
@@ -362,8 +419,12 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
         let text = match result {
             Ok(text) => text,
             Err(e) => {
+                if e == Fault::Auth.to_string() {
+                    sign_out(&mut s);
+                }
                 s.view.error = e;
                 s.view.continuous = false;
+                s.view.paused = false;
                 s.hearing = false;
                 s.lanes[1].clear();
                 continue;
@@ -371,13 +432,7 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
         };
         let reply = turn.interpret(&text);
         if reply.stop {
-            s.work_id += 1;
-            s.lanes[0].clear();
-            s.view.busy = false;
-            s.approvals[0] = false;
-            if let Some(run) = s.runs[0].take() {
-                interrupt(app.clone(), client.clone(), run)
-            }
+            stop_work(&app, &mut s);
         } else if let Some(task) = reply.task {
             enqueue(&app, &d, &mut s, Turn::Job(task))
         }

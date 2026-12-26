@@ -34,6 +34,7 @@ delulu-radio = { path = "../crates/radio" }
 # The window's content box, to hold the page's minimum size (lib.rs: hold_min_size).
 gtk = "0.18"
 kdl = "4.7.1"
+delulu-computer = { path = "../crates/computer" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sha2.workspace = true

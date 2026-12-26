@@ -54,7 +54,12 @@ impl Voice {
 }
 
 pub(crate) fn cancel_voice(app: &tauri::AppHandle) {
+    // Dictation or a microphone test borrows the microphone from Dive.
+    let resume = crate::dive::resume_after(app);
     crate::dive::preempt(app);
+    if let Some(resume) = resume {
+        resume()
+    }
     if let Some(voice) = app.try_state::<Arc<Voice>>() {
         voice.cancel()
     }
