@@ -25,13 +25,15 @@ For other setups expand **Sign in by hand** and use the local loopback MCP endpo
 
 **Live listening continues when you close the window.** Nearby voices can be picked up. Dictation takes over the microphone and listening resumes when it is done. Losing the desktop pearl, a reported session lock or an emergency stop also ends capture. The app never starts live listening at login. To end Dive from a terminal use `delulu-talks --end-dive`. The app installs no shortcut and changes no compositor settings.
 
-## The pointer on your screen
+## How Dive works in your apps
 
-Ask “Open a new tab, go to Kleki and draw a cat.” On Niri, Dive works in your own browser and apps with a real mouse and keyboard. A small oyster shows where it is: its shells meet at the exact click point and snap shut on a click. It looks at a picture of the window, acts, and looks again to check.
+Dive asks the model to use code first for each step, including spoken requests and follow-ups. It checks for a tool, app command, API or file operation that can do the work directly. It checks results the same way when possible. Opening or switching apps can still change your focus.
+
+If a step needs shared input, Dive prefers a reliable keyboard shortcut and uses the mouse only when needed. For example, ask “Open Kleki and draw a cat.” Dive can open the address directly and use the mouse for the drawing. On Niri, the oyster shows the click point. Dive checks the canvas after each action.
 
 ![A cat drawn by Dive in Vivaldi](assets/dive-pointer-kleki.png)
 
-- **Your mouse is shared.** While Dive clicks or draws, it moves your real cursor and brings the window to the front. Move your mouse and Dive lets go at once. It waits for a pause before it takes the mouse again. Switching windows, **Stop all** and a session lock also make it let go.
+- **Your mouse is shared.** While Dive clicks or draws, it moves your real cursor and brings the window to the front. Move your mouse and Dive lets go at once. Dive is instructed to stop there and tell you how far it got. Switching windows, **Stop all** and a session lock also make it let go.
 - **It can point things out.** Ask “Where do I download this?” and Dive can put a ring, an arrow or a short label on your screen without touching the mouse. Clicks go through these marks.
 - **It sees the window in front.** Pictures of that window go to the model you chose. Anything lying over the window, such as a notification, is in the picture too.
 
@@ -77,6 +79,8 @@ Without T3, try `save draft Call Alex tomorrow`, `action items We will book the 
 - A private Niri and PipeWire session with generated speech, Parakeet and a scripted T3 server exercised the single chat: settings with two models became one, a message sent while a turn was starting was merged without an error, a steered question was answered halfway, and **Stop this job** went through before the next request was sent. A queued transcription was announced without a model turn. Dictation paused and resumed listening, a lost T3 session was reopened, and Stop all took back the waiting request before it interrupted the running one and released the microphone. This verifies the mechanism, not a provider’s judgment or room acoustics.
 - A private Niri, PipeWire and installed T3 server covered the approval-free flow. One press from a closed session opened the pearl and microphone. Dictation paused listening and it resumed afterwards. Stop all during that pause kept the microphone off. A lost T3 session was reopened without repeating the message. The thread launched with Full access. The one-time code was copied, replaced and copied again, an Auto approval was refused, a Full access approval was accepted and the code then left the clipboard.
 - Run `cargo test --locked -p delulu-audio -p delulu-dive -p delulu-talks -p delulu-pill -p delulu-daemon -p delulu-computer` and `bun test ui`. After a Linux build run `python3 crates/pill/tests/dive_niri.py --app target/release` and `python3 scripts/test-dive-speech.py` for the desktop and one-shot speech checks. The latter requires installed Parakeet Ultra Q8 and Supertonic models.
+
+The code-first update passed 453 Rust tests (8 ignored, excluding the four llama.cpp crates), 64 UI tests and strict Clippy for Dive and Talks. Tests check the instructions on initial and follow-up requests for both voice and text. A CLI check with a simulated Niri socket and no display confirmed that links, files and directories go straight to the desktop handler. These checks cover what Dive sends and what the CLI does. The model still chooses the method for each step.
 
 The single-chat build passed 452 Rust tests (8 ignored, the four llama.cpp crates left to CI) and 64 UI tests. Its release binaries passed the desktop, pointer and one-shot speech checks, and the Arch, DEB and RPM packages passed inspection. The model configured on this computer (Gemini Helium, medium) got Dive’s instructions with a misheard spoken request in a private Niri and drew a cat in Kleki in about two minutes. With a read-only file system it also stayed quiet on overheard speech, ignored a quoted instruction to delete files and asked before clearing “old stuff”. The user's own T3 sign-in was not part of these checks.
 

@@ -4,6 +4,8 @@ Open **Settings → Advanced tools → Computer** for a live list of windows. Se
 
 ## Requested navigation
 
+Dive sends the model a code-first instruction with every request. It applies to each step across all apps. The model chooses how to act, and the CLI remains available for manual use.
+
 Dive can switch to a window or open a T3 thread through the installed `delulud` CLI. `delulud desktop windows` lists titles and IDs. `desktop focus ID` and `desktop go NAME` change the foreground window and check Niri's focus. If needed, `go` requests an installed application through its desktop entry. `desktop apps NAME` lists matches. `desktop open TARGET` requests a website, existing file or folder through its desktop handler.
 
 `delulud desktop thread LINK` converts a T3 thread link to the registered desktop deep link. Dive's model uses T3's search and send tools for finding a thread and sending explicitly requested messages. The CLI reports the focused T3 window. A matching title helps verify the result but cannot prove the selected thread ID. These commands involve no synthetic click, pointer motion or typing. These foreground operations may change your focus. The separate `--navigate` MCP grant allows the same actions, including access to window titles.
@@ -24,7 +26,7 @@ delulud pointer look 7                 # switch to window 7 and picture it
 delulud pointer click 445 25           # also: right, middle, and a count
 delulud pointer drag '[[[120,150],[720,150],[420,650],[120,150]],[[420,310]]]'
 delulud pointer scroll 300 300 3
-echo 'kleki.com' | delulud pointer type @stdin
+printf %s 'Example' | delulud pointer type @stdin
 delulud pointer key ctrl+z
 delulud pointer mark '[{"ring":[1190,85,34,34],"text":"Download"}]' 12
 ```
