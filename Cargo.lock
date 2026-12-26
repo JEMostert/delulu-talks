@@ -1215,6 +1215,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "delulu-dive"
+version = "1.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "delulu-engine"
 version = "1.9.0"
 dependencies = [
@@ -1355,6 +1368,7 @@ dependencies = [
  "delulu-daemon",
  "delulu-desktop",
  "delulu-dictation",
+ "delulu-dive",
  "delulu-models",
  "delulu-overlay",
  "delulu-proto",

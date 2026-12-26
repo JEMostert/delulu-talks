@@ -1,7 +1,7 @@
-import type { Phase } from "../ipc";
+import type { DiveSnapshot, Phase } from "../ipc";
 
 /** What the pearl is showing: an app phase, or the first-run microphone check. */
-export type PearlMode = Phase | "micTest";
+export type PearlMode = Phase | "micTest" | `dive-${DiveSnapshot["phase"]}`;
 /** A short-lived result colour laid over the mode, like the pill's one word. */
 export type Flash = "success" | "warning" | null;
 export type Rgb = readonly [number, number, number];
@@ -54,6 +54,37 @@ export function pearlTarget(mode: PearlMode, flash: Flash): PearlParams {
   if (flash === "warning")
     return { ...calm, halo: palette.amber, glow: 0.7, sheen: 0.2 };
   switch (mode) {
+    // Keep Dive's cues in sync with the standalone desktop pearl.
+    case "dive-off":
+    case "dive-idle":
+      return { ...calm, halo: [194, 216, 248], breathe: 0.018 };
+    case "dive-listening":
+    case "dive-speaking":
+      return {
+        ...calm,
+        halo: mode === "dive-listening" ? [85, 234, 203] : [255, 164, 210],
+        voice: 1,
+        glow: 0.62,
+        breathe: 0.024,
+        rings: 1,
+        wobble: 0.018,
+        sheen: 0.55,
+      };
+    case "dive-thinking":
+      return {
+        ...calm,
+        halo: [194, 149, 255],
+        glow: 0.62,
+        rings: 0.88,
+        sheen: 0.65,
+        breathe: 0.04,
+      };
+    case "dive-attention":
+      return { ...calm, halo: palette.amber, glow: 0.58 };
+    case "dive-done":
+      return { ...calm, halo: palette.seaglass, glow: 0.7 };
+    case "dive-error":
+      return { ...calm, halo: [255, 130, 93], glow: 0.58 };
     case "recording":
       return {
         ...calm,

@@ -19,27 +19,42 @@ use tauri::Manager;
 #[derive(Default)]
 pub(crate) struct Voice {
     recorder: delulu_audio::Recorder,
-    generation: Mutex<u64>,
+    generation: Mutex<Capture>,
 }
+#[derive(Default)]
+struct Capture {
+    serial: u64,
+    dive: Option<u64>,
+}
+
 impl Voice {
     fn cancel(&self) {
         let mut generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
-        *generation = generation.wrapping_add(1);
+        generation.serial = generation.serial.wrapping_add(1);
         self.recorder.cancel();
+    }
+
+    pub(crate) fn cancel_dive(&self, id: u64) {
+        let mut generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
+        if generation.dive == Some(id) {
+            generation.serial = generation.serial.wrapping_add(1);
+            self.recorder.cancel();
+        }
     }
 
     fn expire(&self, expected: u64) {
         // Serialize the check with stop/start. An old timer must never
         // cancel a later recording or a clip already being transcribed.
         let mut generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
-        if *generation == expected && self.recorder.is_recording() {
-            *generation = generation.wrapping_add(1);
+        if generation.serial == expected && self.recorder.is_recording() {
+            generation.serial = generation.serial.wrapping_add(1);
             self.recorder.cancel();
         }
     }
 }
 
 pub(crate) fn cancel_voice(app: &tauri::AppHandle) {
+    crate::dive::preempt(app);
     if let Some(voice) = app.try_state::<Arc<Voice>>() {
         voice.cancel()
     }
@@ -74,7 +89,11 @@ pub(crate) fn start(app: &tauri::AppHandle) {
         }),
     );
     let voice = app.state::<Arc<Voice>>().inner().clone();
-    let assistant = assistant.with_stop(move || voice.cancel());
+    let on_stop = app.clone();
+    let assistant = assistant.with_stop(move || {
+        crate::dive::end(&on_stop);
+        voice.cancel();
+    });
     app.manage(assistant.clone());
     #[cfg(target_os = "linux")]
     tauri::async_runtime::spawn(assistant.clone().monitor_lock());
@@ -94,7 +113,20 @@ pub(crate) fn start(app: &tauri::AppHandle) {
     }
 }
 
-fn idle(app: &tauri::AppHandle) -> bool {
+pub(crate) fn can_speak(app: &tauri::AppHandle) -> bool {
+    if app.state::<Arc<Voice>>().recorder.is_recording() {
+        return false;
+    }
+    if let Some(shell) = app.try_state::<Shell>() {
+        matches!(status_value(&shell).phase.as_str(), "idle" | "needsSetup")
+            && !shell.mic.load(Ordering::Acquire)
+            && !shell.recorder.is_recording()
+    } else {
+        client::cmd_get_status(app.clone()).phase == "idle"
+    }
+}
+
+pub(crate) fn idle(app: &tauri::AppHandle) -> bool {
     if let Some(shell) = app.try_state::<Shell>() {
         status_value(&shell).phase == "idle"
             && !shell.mic.load(Ordering::Acquire)
@@ -108,6 +140,7 @@ fn idle(app: &tauri::AppHandle) -> bool {
 pub(crate) async fn assistant(app: tauri::AppHandle, request: Value) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if request["op"] == "stop_all" {
+            crate::dive::end(&app);
             cancel_voice(&app)
         }
         if let Some(local) = app.try_state::<Assistant>() {
@@ -129,6 +162,17 @@ pub(crate) async fn assistant_voice(
     app: tauri::AppHandle,
     action: String,
 ) -> Result<String, String> {
+    if action == "start" {
+        crate::dive::preempt(&app);
+    }
+    voice_action(app, action, None).await
+}
+
+pub(crate) async fn voice_action(
+    app: tauri::AppHandle,
+    action: String,
+    dive: Option<u64>,
+) -> Result<String, String> {
     let voice = app.state::<Arc<Voice>>().inner().clone();
     tauri::async_runtime::spawn_blocking(move || match action.as_str() {
         "start" => {
@@ -136,12 +180,18 @@ pub(crate) async fn assistant_voice(
                 return Err("Wait for Talks to be ready before recording a task.".into());
             }
             let mut generation = voice.generation.lock().unwrap_or_else(|e| e.into_inner());
+            let level: Box<dyn Fn(f32) + Send> = if let Some(id) = dive {
+                crate::dive::meter(&app, id)?
+            } else {
+                Box::new(|_| {})
+            };
             voice
                 .recorder
-                .start(service::settings().microphone.as_deref(), Box::new(|_| {}))
+                .start(service::settings().microphone.as_deref(), level)
                 .map_err(|e| e.to_string())?;
-            *generation = generation.wrapping_add(1);
-            let session = *generation;
+            generation.serial = generation.serial.wrapping_add(1);
+            generation.dive = dive;
+            let session = generation.serial;
             if !idle(&app) {
                 voice.recorder.cancel();
                 return Err("Assistant recording interrupted.".into());
@@ -157,18 +207,27 @@ pub(crate) async fn assistant_voice(
         }
         "stop" => {
             let generation = voice.generation.lock().unwrap_or_else(|e| e.into_inner());
+            if generation.dive != dive {
+                return Err("That recording has ended.".into());
+            }
             let clip = voice
                 .recorder
                 .stop()
                 .map_err(|_| "Recording interrupted or expired. Try again.".to_string())?;
-            let session = *generation;
+            let session = generation.serial;
             drop(generation);
             if !idle(&app) || clip.samples.is_empty() {
                 return Err("No task recorded. Try again when Talks is idle.".into());
             }
             let sender = app.try_state::<Shell>().map(|s| s.engine.clone());
             let text = service::speech(sender)(clip.samples)?;
-            if *voice.generation.lock().unwrap_or_else(|e| e.into_inner()) != session {
+            if voice
+                .generation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .serial
+                != session
+            {
                 return Err("Recording cancelled.".into());
             }
             if text.trim().is_empty() {
@@ -177,7 +236,11 @@ pub(crate) async fn assistant_voice(
             Ok(text)
         }
         "cancel" => {
-            voice.cancel();
+            let mut generation = voice.generation.lock().unwrap_or_else(|e| e.into_inner());
+            if generation.dive == dive {
+                generation.serial = generation.serial.wrapping_add(1);
+                voice.recorder.cancel();
+            }
             Ok(String::new())
         }
         _ => Err("Unknown recording action.".into()),

@@ -98,6 +98,15 @@
 .rail-nav button[aria-current="page"] .icon {
   color: var(--accent);
 }
+.rail-nav .status-dot {
+  margin-left: auto;
+}
+/* Leave room for the FM mini player and Stop all at minimum window height. */
+@media (max-height: 660px) {
+  .rail-nav button {
+    height: 32px;
+  }
+}
 .rail-foot {
   display: grid;
   gap: 8px;

@@ -28,4 +28,7 @@ test("Delulu opens its Talks section on the existing dictation route", () => {
     /aria-current="page"[^>]*><svg.*?<\/svg>Talks<\/button>/,
   );
   expect(html).not.toContain("Delulu Talks");
+  expect(html).toMatch(
+    /Talks<\/button>.*?Dive<\/button>.*?Assistant<\/button>/,
+  );
 });

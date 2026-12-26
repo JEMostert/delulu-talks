@@ -16,8 +16,8 @@ pub struct Lines {
 
 /// What one [`Lines::read`] found.
 #[derive(Debug, Default, PartialEq)]
-pub struct Batch {
-    pub messages: Vec<Message>,
+pub struct Batch<T = Message> {
+    pub messages: Vec<T>,
     /// False once the stream ended or failed: the pill should quit.
     pub open: bool,
 }
@@ -26,6 +26,11 @@ impl Lines {
     /// Read what `src` has now (until it would block or ends) and parse every
     /// complete line.
     pub fn read(&mut self, src: &mut impl Read) -> Batch {
+        self.read_as(src)
+    }
+
+    /// The Dive overlay uses the same framing with a different set of states.
+    pub fn read_as<T: serde::de::DeserializeOwned>(&mut self, src: &mut impl Read) -> Batch<T> {
         let mut buf = [0u8; 4096];
         let open = loop {
             match src.read(&mut buf) {
@@ -52,7 +57,7 @@ impl Lines {
         }
     }
 
-    fn parse(&mut self) -> Vec<Message> {
+    fn parse<T: serde::de::DeserializeOwned>(&mut self) -> Vec<T> {
         let mut messages = Vec::new();
         let mut start = 0;
         while let Some(end) = self.pending[start..].iter().position(|b| *b == b'\n') {
@@ -61,7 +66,7 @@ impl Lines {
             if line.is_empty() {
                 continue;
             }
-            match serde_json::from_slice::<Message>(line) {
+            match serde_json::from_slice::<T>(line) {
                 Ok(m) => messages.push(m),
                 Err(e) => eprintln!("pill: bad command: {e}"),
             }

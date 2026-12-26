@@ -869,6 +869,8 @@ export async function invoke<T>(
 ): Promise<T> {
   let result: unknown;
   switch (command) {
+    case "dive":
+      throw "Open Delulu on your desktop to use Dive.";
     case "assistant":
     case "assistant_voice":
       throw "Open Delulu on your desktop to use local tasks.";

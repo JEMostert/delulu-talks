@@ -1,0 +1,14 @@
+[package]
+name = "delulu-dive"
+version.workspace = true
+edition.workspace = true
+description = "Local Delulu Dive session protocol and T3 MCP client"
+
+[dependencies]
+serde_json.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+base64 = "0.22"
+tokio.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }

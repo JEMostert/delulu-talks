@@ -6,8 +6,10 @@ import { showsMicrophone } from "./useMicLevel";
 import { useCleanupModels } from "./useCleanupModels";
 import { gigabytes } from "./useMusicModels";
 import { useRadio } from "./useRadio";
+import { useDive } from "./useDive";
 export type Page =
   | "Dictate"
+  | "Dive"
   | "Assistant"
   | "Tasks"
   | "Computer"
@@ -43,6 +45,7 @@ export function useAppState() {
   }>();
   const [stopVersion, setStopVersion] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const dive = useDive(page === "Dive", navigate, stopVersion);
   async function stopAll() {
     setStopping(true);
     setReply(undefined);
@@ -308,6 +311,7 @@ export function useAppState() {
   );
   return {
     status,
+    dive,
     cleanupStatus,
     cleanupModels,
     setStatus,

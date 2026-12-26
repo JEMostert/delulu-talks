@@ -1,5 +1,5 @@
 //! Layer-shell backend (Niri, KDE Plasma, wlroots): an overlay-layer surface with no
-//! keyboard interactivity and an empty input region, anchored bottom centre of
+//! keyboard interactivity and an empty input region, anchored top (Dive) or bottom (dictation) centre of
 //! the output the compositor picks (output None: KWin uses its active output).
 //!
 //! The surface is created on each show and destroyed on hide, so every
@@ -50,7 +50,10 @@ use std::time::Instant;
 use tiny_skia::IntRect;
 
 /// The surface's logical size: the canvas at the pill's [`SCALE`].
-fn logical_size() -> (i32, i32) {
+fn logical_size(core: &Core) -> (i32, i32) {
+    if core.dive.is_some() {
+        return delulu_pill::draw::dive::SIZE;
+    }
     (
         (CANVAS_W * SCALE).round() as i32,
         (CANVAS_H * SCALE).round() as i32,
@@ -100,6 +103,7 @@ struct Wl {
     scale120: u32,
     int_scale: i32,
     logged_scale: f64,
+    awaiting_dive_frame: bool,
 }
 
 struct Probe;
@@ -168,12 +172,13 @@ pub fn run(core: Core) -> i32 {
         eprintln!("pill: the compositor lacks wl_compositor, layer-shell or wl_shm");
         return UNAVAILABLE;
     };
-    let (lw, lh) = logical_size();
+    let (lw, lh) = logical_size(&core);
     let Ok(pool) = SlotPool::new((lw * lh * 4 * 2) as usize, &shm) else {
         eprintln!("pill: no shared memory for the pill");
         return 1;
     };
     let mut state = Wl {
+        awaiting_dive_frame: core.dive.is_some(),
         core,
         registry: RegistryState::new(&globals),
         outputs: OutputState::new(&globals, &qh),
@@ -201,6 +206,10 @@ pub fn run(core: Core) -> i32 {
 
     let stdin_fd = state.core.stdin_fd();
     loop {
+        // If the compositor drops the indicator, tell its owner by exiting.
+        if state.shown.is_none() && state.core.dive.as_ref().is_some_and(|p| p.visible()) {
+            return UNAVAILABLE;
+        }
         if conn.flush().is_err() {
             return 1;
         }
@@ -278,18 +287,26 @@ impl Wl {
             qh,
             surface,
             Layer::Overlay,
-            Some("delulu-pill"),
+            Some(if self.core.dive.is_some() {
+                "delulu-dive"
+            } else {
+                "delulu-pill"
+            }),
             None,
         );
-        let (lw, lh) = logical_size();
-        layer.set_anchor(Anchor::BOTTOM);
+        let (lw, lh) = logical_size(&self.core);
         layer.set_size(lw as u32, lh as u32);
-        // The pill's bottom edge sits BOTTOM_MARGIN above the usable area (the
-        // compositor keeps panels' exclusive zones out of it); the glow room
-        // below the pill hangs into that margin. In logical pixels, so the
-        // compositor scales it with the output.
-        let below_pill = f64::from(lh) - (PAD_TOP + f64::from(HEIGHT)) * SCALE;
-        layer.set_margin(0, 0, (BOTTOM_MARGIN - below_pill).round() as i32, 0);
+        if self.core.dive.is_some() {
+            layer.set_anchor(Anchor::TOP);
+        } else {
+            layer.set_anchor(Anchor::BOTTOM);
+            // The pill's bottom edge sits BOTTOM_MARGIN above the usable area (the
+            // compositor keeps panels' exclusive zones out of it); the glow room
+            // below the pill hangs into that margin. In logical pixels, so the
+            // compositor scales it with the output.
+            let below_pill = f64::from(lh) - (PAD_TOP + f64::from(HEIGHT)) * SCALE;
+            layer.set_margin(0, 0, (BOTTOM_MARGIN - below_pill).round() as i32, 0);
+        }
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_exclusive_zone(0);
         // Click-through: an empty input region.
@@ -343,7 +360,7 @@ impl Wl {
         let started = Instant::now();
         let s = self.scale();
         let fractional = self.fractional();
-        let (lw, lh) = logical_size();
+        let (lw, lh) = logical_size(&self.core);
         let (bw, bh) = (
             (f64::from(lw) * s).round() as u32,
             (f64::from(lh) * s).round() as u32,
@@ -389,10 +406,13 @@ impl Wl {
         };
         // Device pixels per logical canvas unit: the pill scale times the output scale.
         let draw_scale = SCALE * f64::from(bw) / f64::from(lw);
-        let frame = self
-            .core
-            .renderer
-            .render(&self.core.model, draw_scale, (bw, bh));
+        let frame = if let Some(pearl) = &mut self.core.dive {
+            self.core.renderer.render_dive(pearl, (bw, bh))
+        } else {
+            self.core
+                .renderer
+                .render(&self.core.model, draw_scale, (bw, bh))
+        };
         let rect = frame.as_ref().map(|f| f.rect);
         let slot = &mut self.slots[idx];
         if let Some(canvas) = slot.buffer.slot().canvas(&mut self.pool) {
@@ -420,9 +440,10 @@ impl Wl {
         }
         shown.committed = rect;
         shown.full_damage = false;
-        if self.core.animates() {
+        let animate = self.core.animates();
+        if animate || self.awaiting_dive_frame {
             surface.frame(qh, FrameCallbackData(surface.clone()));
-            shown.frame_pending = true;
+            shown.frame_pending = animate;
         }
         if shown.feedback_left > 0 {
             shown.feedback_left -= 1;
@@ -472,9 +493,27 @@ impl CompositorHandler for Wl {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
-        if let Some(s) = self.shown.as_mut() {
-            s.frame_pending = false;
+    fn frame(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        let Some(s) = self
+            .shown
+            .as_mut()
+            .filter(|s| s.layer.wl_surface() == surface)
+        else {
+            // A callback from a previous show must not advance the new one.
+            return;
+        };
+        s.frame_pending = false;
+        // The owner waits for a real compositor callback before listening.
+        // Reduced motion gets this handshake too, without an animation loop.
+        if self.awaiting_dive_frame && s.committed.is_some() {
+            self.awaiting_dive_frame = false;
+            println!("dive-ready");
         }
         if !self.core.animates() {
             return;
@@ -520,16 +559,21 @@ impl CompositorHandler for Wl {
 }
 
 impl LayerShellHandler for Wl {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        // The compositor took it away (output gone); the next show makes a new one.
-        self.shown = None;
-        self.core.stop_clock();
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.layer.wl_surface() == layer.wl_surface())
+        {
+            self.shown = None;
+            self.core.stop_clock();
+        }
     }
     fn configure(
         &mut self,
         _: &Connection,
         qh: &QueueHandle<Self>,
-        _: &LayerSurface,
+        layer: &LayerSurface,
         c: LayerSurfaceConfigure,
         _: u32,
     ) {
@@ -537,7 +581,11 @@ impl LayerShellHandler for Wl {
             "configure",
             &format!(",\"size\":[{},{}]", c.new_size.0, c.new_size.1),
         );
-        if let Some(s) = self.shown.as_mut() {
+        if let Some(s) = self
+            .shown
+            .as_mut()
+            .filter(|s| s.layer.wl_surface() == layer.wl_surface())
+        {
             s.configured = true;
             if !s.frame_pending {
                 self.draw(qh);

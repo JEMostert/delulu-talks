@@ -78,7 +78,8 @@ export function Pearl({
         : params;
       drawPearl(ctx, width, height, {
         t,
-        level: smoothed,
+        level: still && mode.startsWith("dive-") ? 0 : smoothed,
+        dive: mode.startsWith("dive-"),
         params: frameParams,
       });
     };
@@ -87,7 +88,14 @@ export function Pearl({
       if (document.hidden) return;
       // Calm states only need a gentle shimmer; spare the GPU there.
       const { mode, flash } = input.current;
-      const calm = (mode === "idle" || mode === "needsSetup") && !flash;
+      const calm =
+        (mode === "idle" ||
+          mode === "needsSetup" ||
+          (mode.startsWith("dive-") &&
+            mode !== "dive-listening" &&
+            mode !== "dive-speaking" &&
+            mode !== "dive-thinking")) &&
+        !flash;
       if (calm && now - lastPaint < 40) return;
       lastPaint = now;
       paint(now, false);

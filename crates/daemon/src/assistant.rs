@@ -119,6 +119,9 @@ impl Assistant {
             return Err("Unlock the session before delegating work.".into());
         }
         match op {
+            "dive_guard" => {
+                return Ok(json!({"stopGeneration":self.0.stops.load(Ordering::Acquire)}))
+            }
             "computer" => {
                 let generation = self.0.stops.load(Ordering::Acquire);
                 if request

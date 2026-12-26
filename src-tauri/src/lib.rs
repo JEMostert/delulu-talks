@@ -17,6 +17,7 @@ mod cleanup;
 mod client;
 mod context;
 mod dictation;
+mod dive;
 mod engine;
 mod ipc;
 mod models;
@@ -95,6 +96,9 @@ fn run_client(socket: Option<std::path::PathBuf>) {
     let toggle = std::env::args().any(|a| a == "--toggle");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if dive::shortcut(app, &args) {
+                return;
+            }
             if args.iter().any(|a| a == "--toggle") {
                 client::toggle(app);
             } else if !args.iter().any(|a| a == "--hidden") {
@@ -108,6 +112,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
         .manage(Arc::new(assistant::Voice::default()))
+        .manage(dive::Dive::default())
         .manage(Previews::default())
         .manage(cleanup::AlternativeDownload::default())
         .manage(client::Client::new(socket, toggle))
@@ -115,7 +120,9 @@ fn run_client(socket: Option<std::path::PathBuf>) {
             tray::create(app)?;
             hold_min_size(app);
             tauri::async_runtime::spawn(client::connect_forever(app.handle().clone()));
-            if !std::env::args().any(|a| a == "--hidden" || a == "--toggle") {
+            if !dive::shortcut(app.handle(), &std::env::args().collect::<Vec<_>>())
+                && !std::env::args().any(|a| a == "--hidden" || a == "--toggle")
+            {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
                 }
@@ -134,6 +141,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .invoke_handler(tauri::generate_handler![
             assistant::assistant,
             assistant::assistant_voice,
+            dive::dive,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,
@@ -207,6 +215,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .expect("Tauri failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                dive::end(app);
                 app.state::<Previews>().shutdown();
             }
         });
@@ -237,6 +246,9 @@ fn run_app() {
     let cleanup = cleanup::supervisor(&store, app_slot.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if dive::shortcut(app, &args) {
+                return;
+            }
             if args.iter().any(|a| a == "--toggle") {
                 event(app, KeyEvent::Activated);
             } else if !args.iter().any(|a| a == "--hidden") {
@@ -250,6 +262,7 @@ fn run_app() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
         .manage(Arc::new(assistant::Voice::default()))
+        .manage(dive::Dive::default())
         .manage(Previews::default())
         .manage(cleanup::AlternativeDownload::default())
         .manage(Shell {
@@ -353,7 +366,9 @@ fn run_app() {
             }
             hold_min_size(app);
             // `--toggle` on a cold start (GNOME custom shortcut fallback) records without a window.
-            if !std::env::args().any(|a| a == "--hidden" || a == "--toggle") {
+            if !dive::shortcut(app.handle(), &std::env::args().collect::<Vec<_>>())
+                && !std::env::args().any(|a| a == "--hidden" || a == "--toggle")
+            {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
                 }
@@ -372,6 +387,7 @@ fn run_app() {
         .invoke_handler(tauri::generate_handler![
             assistant::assistant,
             assistant::assistant_voice,
+            dive::dive,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,
@@ -445,6 +461,7 @@ fn run_app() {
         .expect("Tauri failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                dive::end(app);
                 app.state::<Previews>().shutdown();
                 radio::shutdown(app);
             }

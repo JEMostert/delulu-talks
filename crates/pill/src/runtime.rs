@@ -1,7 +1,7 @@
 //! Backend-independent pill logic: stdin, the model, the auto-hide timer, the
 //! animation clock, and the trace and frame statistics the measurements use.
 
-use delulu_pill::draw::Renderer;
+use delulu_pill::draw::{dive::Pearl, Renderer};
 use delulu_pill::model::{Message, Model, PillState};
 use delulu_pill::protocol::Lines;
 use std::os::fd::RawFd;
@@ -45,6 +45,7 @@ pub enum Change {
 
 pub struct Core {
     pub model: Model,
+    pub dive: Option<Pearl>,
     pub renderer: Renderer,
     /// `--reduce-motion` or `DELULU_PILL_REDUCE_MOTION`: never animate.
     force_reduce_motion: bool,
@@ -59,6 +60,7 @@ impl Core {
     pub fn new(force_reduce_motion: bool) -> Self {
         Self {
             model: Model::default(),
+            dive: None,
             renderer: Renderer::new(),
             force_reduce_motion,
             hide_at: None,
@@ -77,6 +79,27 @@ impl Core {
     /// animation setting; it runs only when the pill is about to appear.
     /// Returns the change that matters (Hide or Update wins over None).
     pub fn read_stdin(&mut self, mut desktop_reduces_motion: impl FnMut() -> bool) -> Change {
+        if let Some(pearl) = &mut self.dive {
+            let batch = self
+                .lines
+                .read_as::<delulu_pill::draw::dive::Cue>(&mut RawStdin);
+            self.stdin_open = batch.open;
+            let mut changed = false;
+            for cue in batch.messages {
+                trace("recv", &format!(",\"state\":\"{:?}\"", cue.state));
+                if !pearl.visible() {
+                    pearl.reduce_motion = self.force_reduce_motion || desktop_reduces_motion();
+                }
+                changed |= pearl.apply(cue);
+            }
+            return if !changed {
+                Change::None
+            } else if pearl.visible() {
+                Change::Update
+            } else {
+                Change::Hide
+            };
+        }
         let batch = self.lines.read(&mut RawStdin);
         self.stdin_open = batch.open;
         let mut change = Change::None;
@@ -154,6 +177,10 @@ impl Core {
             .replace(now)
             .map_or(FRAME.as_secs_f64(), |last| (now - last).as_secs_f64());
         self.stats.frame(dt);
+        if let Some(pearl) = &mut self.dive {
+            pearl.step(dt as f32);
+            return pearl.visible();
+        }
         self.model.step(dt);
         if !self.model.visible {
             self.last_step = None;
@@ -162,7 +189,9 @@ impl Core {
     }
 
     pub fn animates(&self) -> bool {
-        self.model.animates()
+        self.dive
+            .as_ref()
+            .map_or_else(|| self.model.animates(), Pearl::animates)
     }
 
     pub fn stop_clock(&mut self) {

@@ -21,6 +21,7 @@ delulu-models = { path = "../crates/models" }
 delulu-desktop = { path = "../crates/desktop" }
 delulu-dictation = { path = "../crates/dictation" }
 delulu-daemon = { path = "../crates/daemon" }
+delulu-dive = { path = "../crates/dive" }
 delulu-proto = { path = "../crates/proto" }
 delulu-store = { path = "../crates/store" }
 delulu-overlay = { path = "../crates/overlay" }

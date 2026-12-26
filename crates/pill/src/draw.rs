@@ -13,6 +13,8 @@
 //! rectangle, writes the new one and damages the union of the two, so the
 //! transparent room around the pill costs nothing.
 
+pub mod dive;
+
 use crate::model::{
     Message, Model, PillState, Rgb, BARS, CANVAS_H, CANVAS_W, FOAM, HEIGHT, INK, LEAVE_SECS,
     PAD_TOP,

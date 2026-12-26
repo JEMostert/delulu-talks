@@ -9,6 +9,7 @@ import { MiniPlayer } from "./MiniPlayer";
 const groups: { page: Page; icon: IconName }[][] = [
   [
     { page: "Dictate", icon: "mic" },
+    { page: "Dive", icon: "dive" },
     { page: "Assistant", icon: "assistant" },
     { page: "Tasks", icon: "tasks" },
     { page: "Computer", icon: "system" },
@@ -51,6 +52,7 @@ export function Rail({
   onNavigate,
   onStop,
   stopping,
+  diveActive,
 }: {
   page: Page;
   status: ipc.Status;
@@ -60,6 +62,7 @@ export function Rail({
   onNavigate: (page: Page) => void;
   onStop: () => void;
   stopping: boolean;
+  diveActive?: boolean;
 }) {
   const bound = status.hotkey.bound && status.hotkey.trigger;
   return (
@@ -79,6 +82,13 @@ export function Rail({
                   >
                     <Icon name={icon} size={17} />
                     {item === "Dictate" ? "Talks" : item}
+                    {item === "Dive" && diveActive && (
+                      <span
+                        className="status-dot"
+                        role="img"
+                        aria-label="Session active"
+                      />
+                    )}
                   </button>
                 </li>
               ))}
@@ -91,7 +101,7 @@ export function Rail({
           className="rail-stop"
           disabled={stopping}
           onClick={onStop}
-          data-tip="Cancel running and waiting tasks and stop Computer"
+          data-tip="Cancel running and waiting tasks, stop Computer and end Dive"
         >
           <span className="voice-stop" aria-hidden="true" />
           {stopping ? "Stopping…" : "Stop all tasks"}

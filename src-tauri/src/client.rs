@@ -872,6 +872,7 @@ pub(crate) fn cmd_cancel_download(app: tauri::AppHandle) {
 
 #[tauri::command(rename = "start_mic_test")]
 pub(crate) async fn cmd_start_mic_test(app: tauri::AppHandle) -> Result<(), String> {
+    crate::assistant::cancel_voice(&app);
     client(&app)
         .call(MicTestParams { on: true })
         .await

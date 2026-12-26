@@ -254,6 +254,60 @@ export const taskResult = (id: string) =>
   });
 export const assistantVoice = (action: "start" | "stop" | "cancel") =>
   invoke<string>("assistant_voice", { action });
+export type DiveTarget = "local" | "main" | "companion";
+export type DiveRequest =
+  | {
+      op:
+        | "status"
+        | "start"
+        | "end"
+        | "listen"
+        | "finish"
+        | "cancel"
+        | "silence"
+        | "check"
+        | "forget"
+        | "disconnect";
+    }
+  | { op: "connect"; url: string }
+  | { op: "options"; speak: boolean; captions: boolean }
+  | { op: "send"; text: string; target: DiveTarget };
+export type DiveSnapshot = {
+  active: boolean;
+  phase:
+    | "off"
+    | "idle"
+    | "listening"
+    | "thinking"
+    | "speaking"
+    | "attention"
+    | "done"
+    | "error";
+  level: number;
+  overlay: boolean;
+  speak: boolean;
+  captions: boolean;
+  transcript: string;
+  reply: string;
+  error: string;
+  t3: boolean;
+  connecting: boolean;
+  endpoint: string;
+  main: string | null;
+  companion: string | null;
+  busy: boolean;
+  asked: string;
+  companionBusy: boolean;
+  mainReply: string;
+  mainApproval: boolean;
+  companionApproval: boolean;
+  companionReply: string;
+  card: { title: string; rows: { label: string; value: string }[] } | null;
+};
+export const dive = (request: DiveRequest) =>
+  invoke<DiveSnapshot>("dive", { request });
+export const onDiveReview = (fn: () => void) => listen("dive-review", fn);
+export const onDiveChanged = (fn: () => void) => listen("dive-changed", fn);
 export type DesktopWindow = {
   id: string;
   token: string;

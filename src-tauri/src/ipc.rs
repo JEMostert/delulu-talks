@@ -170,6 +170,7 @@ pub(crate) fn start_mic_test(app: tauri::AppHandle, s: State<'_, Shell>) -> Resu
     if s.mic.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
+    crate::assistant::cancel_voice(&app);
     let app2 = app.clone();
     if let Err(e) = s.recorder.start(
         s.store.settings().microphone.as_deref(),

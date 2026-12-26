@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! delulu-pill [--backend auto|layer-shell|x11] [--reduce-motion]
+//! delulu-pill --dive [--reduce-motion]                    the Dive pearl on layer-shell
 //! delulu-pill --render STATE LEVEL LABEL OUT.png [SCALE]   one settled frame
 //! delulu-pill --demo DIR [FPS]                              the animation as PNGs
 //! delulu-pill --list-globals                                what the compositor offers
@@ -11,9 +12,12 @@
 //! `{"state":"success","label":"Typed"}`), exits 0 at the end of input and 3
 //! when there is nothing to draw on. `DELULU_PILL_BACKEND` and
 //! `DELULU_PILL_REDUCE_MOTION=1` do what the flags do; `DELULU_PILL_TRACE=1`
-//! prints timing events for measurements.
+//! prints timing events for measurements. Dive uses its own state vocabulary,
+//! always uses layer-shell, and emits `dive-ready` once after the first frame
+//! callback. `--render` and `--demo` accept `--dive` for offscreen previews.
 
 mod desktop;
+mod dive;
 mod layer_shell;
 mod runtime;
 mod x11;
@@ -37,6 +41,20 @@ fn main() {
     if flag("--list-globals") {
         std::process::exit(layer_shell::list_globals());
     }
+    let reduce_motion = flag("--reduce-motion")
+        || std::env::var("DELULU_PILL_REDUCE_MOTION").is_ok_and(|v| v == "1");
+    if flag("--dive") {
+        if let Some(rest) = after("--render") {
+            std::process::exit(dive::render(rest, reduce_motion));
+        }
+        if let Some(rest) = after("--demo") {
+            std::process::exit(dive::demo(rest, reduce_motion));
+        }
+        runtime::make_stdin_nonblocking();
+        let mut core = runtime::Core::new(reduce_motion);
+        core.dive = Some(Default::default());
+        std::process::exit(layer_shell::run(core));
+    }
     if let Some(rest) = after("--render") {
         std::process::exit(render(rest));
     }
@@ -51,8 +69,6 @@ fn main() {
                 .ok()
                 .filter(|v| !v.is_empty())
         });
-    let reduce_motion = flag("--reduce-motion")
-        || std::env::var("DELULU_PILL_REDUCE_MOTION").is_ok_and(|v| v == "1");
     let backend = match select::choose(
         requested.as_deref(),
         Session::from_env(),
@@ -76,10 +92,16 @@ const USAGE: &str = "
 usage: delulu-pill [--backend auto|layer-shell|x11] [--reduce-motion]
        delulu-pill --render STATE LEVEL LABEL OUT.png [SCALE]
        delulu-pill --demo DIR [FPS]
+       delulu-pill --dive [--reduce-motion]
+       delulu-pill --dive --render STATE LEVEL LABEL OUT.png [SCALE] [TIME_SECONDS]
+       delulu-pill --dive --demo DIR [FPS]
        delulu-pill --list-globals
 
 Reads JSON lines on stdin, e.g. {\"state\":\"listening\",\"level\":0.5}.
 STATE is listening, transcribing, success or error; LABEL - for none.
+Dive states: idle, listening, thinking, speaking, attention, done, error, hidden.
+Dive uses layer-shell only. Labels are optional and shown below the pearl.
+After the first Dive frame callback, stdout emits dive-ready once.
 ";
 
 /// One settled frame of a state to a PNG, for unattended visual checks.

@@ -1,6 +1,7 @@
 import { edge, palette, rgba, type PearlParams, type Rgb } from "./model";
 
 export type Frame = {
+  dive?: boolean;
   /** Seconds since the pearl appeared. */
   t: number;
   /** Smoothed mic level, 0..1. */
@@ -77,6 +78,44 @@ function drawRings(
   }
 }
 
+// Two waves interfere just outside the pearl, expanding with the voice.
+// In quiet states the two contours settle back into a single silver rim.
+function drawContours(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  { t, level, params }: Frame,
+) {
+  const energy = params.rings * (0.44 + 0.56 * level * params.voice);
+  for (const outer of [true, false]) {
+    if (outer && energy < 0.01) continue;
+    ctx.beginPath();
+    for (let i = 0; i <= 144; i++) {
+      const a = (i / 144) * TAU;
+      const ripple =
+        Math.sin(3 * a + t * (outer ? 2 : -1.6)) +
+        0.32 * Math.sin(5 * a + t * (outer ? -1.4 : 2.4));
+      const radius =
+        r * (1.13 + energy * ((outer ? 0.23 : 0.045) + 0.1 * ripple));
+      ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+    }
+    ctx.lineWidth = Math.max(1.3, r * 0.024);
+    const line = ctx.createLinearGradient(cx - r, cy, cx + r, cy + r);
+    for (const [pos, shine] of [
+      [0, 0.25],
+      [0.35, 1],
+      [1, 0.54],
+    ])
+      line.addColorStop(
+        pos,
+        rgba(params.halo, shine * (outer ? energy * 0.68 : 0.98)),
+      );
+    ctx.strokeStyle = line;
+    ctx.stroke();
+  }
+}
+
 function drawOrbit(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -103,7 +142,7 @@ function drawBody(
   cx: number,
   cy: number,
   r: number,
-  { t, level, params }: Frame,
+  { t, level, params, dive }: Frame,
 ) {
   ctx.save();
   bodyPath(ctx, cx, cy, r, t, params.wobble * params.voice * level);
@@ -177,6 +216,42 @@ function drawBody(
   ctx.fillStyle = rim;
   ctx.fillRect(cx - r * 1.2, cy - r * 1.2, r * 2.4, r * 2.4);
 
+  if (dive) {
+    // At Dive's larger scale, light refracts into a warm arc and a cooler
+    // submerged band. Move each at a different speed as the voice swells.
+    const drift = Math.sin(spin * 1.8) * 0.1 + level * params.voice * 0.1;
+    const sweep = ctx.createRadialGradient(
+      cx - r * 0.7,
+      cy + r * drift,
+      r * 0.1,
+      cx - r * 0.7,
+      cy + r * drift,
+      r * 1.85,
+    );
+    sweep.addColorStop(0, "rgba(95, 235, 223, 0.22)");
+    sweep.addColorStop(0.55, "rgba(106, 170, 241, 0)");
+    sweep.addColorStop(0.74, "rgba(161, 85, 200, 0.22)");
+    sweep.addColorStop(0.85, "rgba(255, 195, 205, 0.68)");
+    sweep.addColorStop(0.97, "rgba(252, 203, 255, 0.02)");
+    ctx.fillStyle = sweep;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    const light = ctx.createRadialGradient(
+      cx - r * 0.08,
+      cy - r * 0.15,
+      r * 0.25,
+      cx,
+      cy,
+      r * 1.02,
+    );
+    light.addColorStop(0, "rgba(255, 255, 255, 0)");
+    light.addColorStop(0.6, "rgba(12, 32, 96, 0.08)");
+    light.addColorStop(0.78, rgba(params.halo, 0.18));
+    light.addColorStop(0.91, "rgba(254, 226, 255, 0.58)");
+    light.addColorStop(0.99, "rgba(255, 255, 255, 0.89)");
+    ctx.fillStyle = light;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+
   if (params.dim > 0.01) {
     ctx.fillStyle = `rgba(6, 25, 43, ${params.dim * 0.55})`;
     ctx.fillRect(cx - r * 1.2, cy - r * 1.2, r * 2.4, r * 2.4);
@@ -185,11 +260,12 @@ function drawBody(
   // Specular highlight from the light above the water.
   ctx.translate(cx - r * 0.36, cy - r * 0.44);
   ctx.rotate(-0.65);
-  ctx.scale(1, 0.62);
+  ctx.scale(1, dive ? 0.86 : 0.62);
   const shine = 0.95 - params.dim * 0.5;
   const spec = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.34);
   spec.addColorStop(0, `rgba(255, 255, 255, ${shine})`);
   spec.addColorStop(0.35, `rgba(255, 255, 255, ${shine * 0.75})`);
+  if (dive) spec.addColorStop(0.28, "white");
   spec.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = spec;
   ctx.fillRect(-r, -r, r * 2, r * 2);
@@ -218,12 +294,16 @@ export function drawPearl(
   const cx = width / 2;
   const cy = height / 2;
   const breath = Math.sin((t * TAU) / 3.2) * params.breathe;
-  const swell = level * params.voice * 0.06;
-  const r = (Math.min(width, height) / 2) * 0.5 * (1 + breath + swell);
+  const swell = level * params.voice * (frame.dive ? 0.16 : 0.06);
+  const r =
+    (Math.min(width, height) / 2) *
+    (frame.dive ? 0.44 : 0.5) *
+    (1 + breath + swell);
   ctx.clearRect(0, 0, width, height);
   const strength = params.glow + level * params.voice * 0.55;
   drawHalo(ctx, cx, cy, r, Math.min(1, strength), params.halo);
-  drawRings(ctx, cx, cy, r, frame);
+  if (frame.dive) drawContours(ctx, cx, cy, r, frame);
+  else drawRings(ctx, cx, cy, r, frame);
   drawOrbit(ctx, cx, cy, r, frame);
   drawBody(ctx, cx, cy, r, frame);
 }

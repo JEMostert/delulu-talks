@@ -5,15 +5,15 @@
 <p align="center">
   <a href="https://github.com/JEMostert/delulu-talks/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JEMostert/delulu-talks?style=flat-square&color=0a6a8f&label=release"></a>
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland-5fdcbf?style=flat-square">
-  <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25%20local-c2addb?style=flat-square">
+  <img alt="Local dictation" src="https://img.shields.io/badge/dictation-local-c2addb?style=flat-square">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-f6c979?style=flat-square"></a>
 </p>
 
 # Delulu
 
-Delulu brings local dictation, voice replies, music and an Assistant into one app. Use **Talks** to dictate into the app you’re using. Open **Assistant** to review and delegate a task, then follow it in **Tasks**.
+Delulu brings local dictation, voice replies, music and an Assistant into one app. Use **Talks** to dictate into the app you’re using. Start **[Dive](docs/dive.md)** for a voice conversation with the pearl. Open **Assistant** to review and delegate a task, then follow it in **Tasks**.
 
-**Hold a key, say it, and it’s typed.** Hold **Super+Z** on Linux or **Control+Shift+Space** on a Mac, speak Dutch or English, let go, and the words land in the app you were using, cleaned up and spelled right. Speech recognition and cleanup both run on your own graphics card. Nothing you say leaves your computer.
+**Hold a key, say it, and it’s typed.** Hold **Super+Z** on Linux or **Control+Shift+Space** on a Mac, speak Dutch or English, let go, and the words land in the app you were using, cleaned up and spelled right. Speech recognition and cleanup both run on your own graphics card. Dictation stays on this computer. Dive can share reviewed messages with T3 and its provider if you connect it.
 
 <a href="docs/assets/delulu-talks-reel.mp4?raw=true">Original dictation demo with sound</a> (MP4, 15 s, 6 MB) ·
 [Install](#install) ·
@@ -29,6 +29,8 @@ Delulu brings local dictation, voice replies, music and an Assistant into one ap
 
 ## What it does
 
+- **[Dive](docs/dive.md)** brings a single voice-reactive pearl to the top of a compatible Wayland desktop. Ask about your tasks, save a draft or make a checklist. Optional T3 Main and Companion threads let you ask a question while a job runs.
+- **[Delulu MCP](docs/delulu-mcp.md)** gives a local host scoped access to Tasks and Computer alongside the CLI. The default grant reports service status only.
 - **[Assistant and Tasks](docs/assistant.md)** let you review a spoken or typed request before sending it to the local queue. Save a draft, extract possible commitments, transcribe a meeting or run a trusted Cargo project's tests. A meeting report waits for successful tests and transcription.
 - **[Computer on Niri](docs/niri-computer.md)** shows open windows and can capture a selected window once. Independent agent input stays disabled until the compositor can guarantee that human interaction takes priority.
 - **Cleans up what you said, not how you said it.** A small local model removes filler words and stutters, drops phrases you took back (“Monday, no sorry, Tuesday”), and adds punctuation. If an edit appears to change a negation, number, path or command option, the app keeps the raw transcript. These checks can miss mistakes.

@@ -7,6 +7,7 @@ import { TooltipLayer } from "./components/Tooltip";
 import { Pearl } from "./pearl/Pearl";
 import { FirstRun } from "./screens/FirstRun";
 import { Dictate } from "./screens/Dictate";
+import { Dive } from "./screens/Dive";
 import { Assistant } from "./screens/Assistant";
 import { Tasks } from "./screens/Tasks";
 import { Computer } from "./screens/Computer";
@@ -50,12 +51,14 @@ export default function App() {
         onNavigate={navigate}
         onStop={state.stopAll}
         stopping={state.stopping}
+        diveActive={state.dive.snapshot?.active}
       />
       <main
         className={`page page-${shown.toLowerCase().replace(" ", "-")}`}
         key={shown}
       >
         {shown === "Dictate" && <Dictate state={state} />}
+        {shown === "Dive" && <Dive state={state} />}
         {shown === "Assistant" && <Assistant state={state} />}
         {shown === "Tasks" && <Tasks state={state} />}
         {shown === "Computer" && <Computer state={state} />}
