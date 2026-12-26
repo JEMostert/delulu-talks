@@ -29,6 +29,7 @@ commands:
                               see delulud mcp --help for opt-in tools)
   desktop <action> [NAME]     get around a Niri desktop: go NAME, windows, focus ID,
                               apps [NAME], thread LINK, open TARGET (prints JSON)
+  tasks @stdin                draw in a new Kleki canvas with {\"op\":\"kleki\",\"strokes\":[[[100,100],[500,500]]]}
   stop-all                    emergency stop for all Assistant work
   state                       print the state snapshot as JSON
   toggle                      start or stop dictation
@@ -361,6 +362,9 @@ fn tasks(socket: &std::path::Path, args: &Args) -> Result<(), ClientError> {
         }
     };
     let mut client = Client::connect(socket, "assistant-cli")?;
+    if request["op"] == "kleki" {
+        client.set_timeout(Some(std::time::Duration::from_secs(95)))?;
+    }
     let result = client.call(AssistantParams { request })?;
     if args.command == "stop-all" {
         println!("Stop requested.");

@@ -9,6 +9,8 @@ serde.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 base64 = "0.22"
+libc.workspace = true
+tempfile = "3"
 png = "0.18"
 rustix = { version = "1", features = ["event", "fs", "net", "process"] }
 serde_json.workspace = true

@@ -74,9 +74,23 @@ pub(super) fn halt(app: &AppHandle, d: &Dive) {
         );
     }
 }
+pub(super) fn queued_runs(s: &mut State) -> Vec<Run> {
+    s.lanes[0]
+        .drain(..)
+        .filter_map(|turn| match turn {
+            Turn::Watch(run) => Some(run),
+            _ => None,
+        })
+        .collect()
+}
 fn stop_work(app: &AppHandle, s: &mut State) {
+    stop_drawing(app);
     s.work_id += 1;
-    s.lanes[0].clear();
+    for run in queued_runs(s) {
+        if let Some(client) = s.t3.clone() {
+            interrupt(app.clone(), client, run)
+        }
+    }
     s.view.busy = false;
     s.approvals[0] = false;
     if let (Some(run), Some(client)) = (s.runs[0].take(), s.t3.clone()) {
@@ -187,7 +201,7 @@ pub(super) fn configure(d: &Dive, profile: Profile) -> Result<()> {
 
 pub(super) enum Turn {
     User(String, bool),
-    Job(String),
+    Watch(Run),
     Report(String, bool),
 }
 impl Turn {
@@ -204,7 +218,7 @@ impl Turn {
                 if *live { "voice" } else { "user" },
                 quoted(text)
             ),
-            Self::Job(text) => text.clone(),
+            Self::Watch(_) => String::new(),
             Self::Report(text, ok) => format!(
                 "[worker {}] {}",
                 if *ok { "done" } else { "failed" },
@@ -273,7 +287,7 @@ pub(super) fn user(
 // One ordered stream per role. The conversation stays responsive during a
 // long job. Neither side starts an overlapping turn in its own T3 thread.
 fn enqueue(app: &AppHandle, d: &Dive, s: &mut State, turn: Turn) {
-    let i = usize::from(!matches!(turn, Turn::Job(_)));
+    let i = usize::from(!matches!(turn, Turn::Watch(_)));
     if s.lanes[i].len() >= 16 {
         s.view.error = "Too many pending requests. Please wait.".into();
         return;
@@ -293,6 +307,88 @@ fn enqueue(app: &AppHandle, d: &Dive, s: &mut State, turn: Turn) {
 
 fn current(s: &State, epoch: u64, i: usize, work: u64) -> bool {
     s.live(epoch) && (i == 1 || s.work_id == work)
+}
+
+// Initialize the selected worker once, with its own standing instructions.
+// Its setup response is never presented as a task result.
+async fn prepare(
+    app: &AppHandle,
+    d: &Dive,
+    epoch: u64,
+    client: &Arc<Client>,
+    profile: &Profile,
+) -> Result<String> {
+    if let Some(id) = d.lock().view.main.clone() {
+        return Ok(id);
+    }
+    let message=format!("{}\n\nSetup only. Reply Ready and end this turn. Do not use any tools until a task arrives.",prompt::work("delulud"));
+    let (run, _) = client
+        .launch(
+            Launch {
+                title: "Delulu · Computer",
+                choice: &profile.action,
+                message: &message,
+            },
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .await?;
+    if !d.update(epoch, |s| s.runs[0] = Some(run.clone())) {
+        interrupt(app.clone(), client.clone(), run);
+        return Err("Interrupted.".into());
+    }
+    loop {
+        let result = client.wait(&run).await;
+        let mut s = d.lock();
+        if !s.live(epoch) {
+            return Err("Interrupted.".into());
+        }
+        match result {
+            Ok(Update::Working) => continue,
+            Ok(Update::Complete(_)) => {
+                s.runs[0] = None;
+                s.view.main = Some(run.thread.clone());
+                s.worker_run = Some(run.clone());
+                return Ok(run.thread);
+            }
+            other => {
+                s.runs[0] = None;
+                interrupt(app.clone(), client.clone(), run);
+                return Err(match other {
+                    Err(e) => e.to_string(),
+                    Ok(Update::Failed(e)) => e,
+                    _ => "Actions could not start.".into(),
+                });
+            }
+        }
+    }
+}
+
+async fn observe(
+    app: &AppHandle,
+    d: &Dive,
+    epoch: u64,
+    work: u64,
+    client: &Arc<Client>,
+    worker: &str,
+    user_turn: bool,
+) -> Result<()> {
+    let run = client.latest(worker).await?;
+    let mut s = d.lock();
+    if s.worker_run.as_ref() == Some(&run) {
+        return Ok(());
+    }
+    if !user_turn {
+        s.worker_run = Some(run.clone());
+        interrupt(app.clone(), client.clone(), run);
+        return Err("Unexpected work during a result summary.".into());
+    }
+    if !current(&s, epoch, 0, work) {
+        interrupt(app.clone(), client.clone(), run);
+        return Err("Work stopped.".into());
+    }
+    s.worker_run = Some(run.clone());
+    enqueue(app, d, &mut s, Turn::Watch(run));
+    Ok(())
 }
 
 async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
@@ -331,29 +427,34 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
         };
         let result: Result<String> = async {
             let request = uuid::Uuid::new_v4().to_string();
-            let run = if let Some(thread) = thread {
+            let generation = d.lock().work_id;
+            let worker = if talk {
+                Some(prepare(&app, &d, epoch, &client, &profile).await?)
+            } else {
+                None
+            };
+            if !current(&d.lock(), epoch, i, work) {
+                if let Turn::Watch(run) = &turn {
+                    interrupt(app.clone(), client.clone(), run.clone());
+                }
+                return Err("Interrupted.".into());
+            }
+            let run = if let Turn::Watch(run) = &turn {
+                run.clone()
+            } else if let Some(thread) = thread {
                 client.send(&thread, &message, &request).await?
             } else {
-                let instructions = if talk {
-                    prompt::TALK.into()
-                } else {
-                    prompt::work("delulud")
-                };
+                let target = worker.as_deref().ok_or("Missing Actions thread.")?;
                 client
                     .launch(
                         Launch {
-                            title: if talk {
-                                "Delulu Dive"
-                            } else {
-                                "Delulu · Computer"
-                            },
-                            choice: if talk {
-                                &profile.conversation
-                            } else {
-                                &profile.action
-                            },
-                            conversation: talk,
-                            message: &format!("{instructions}\n\n{message}"),
+                            title: "Delulu Dive",
+                            choice: &profile.conversation,
+                            message: &format!(
+                                "{}\nAssigned Actions threadId: {}\n\n{message}",
+                                prompt::TALK,
+                                json!(target)
+                            ),
                         },
                         &request,
                     )
@@ -378,7 +479,26 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
                 if !current(&d.lock(), epoch, i, work) {
                     return Err("Interrupted.".into());
                 }
-                match client.wait(&run).await {
+                let update = client.wait(&run).await;
+                if let Some(target) = &worker {
+                    // Also discover tasks which finish before the acknowledgement.
+                    if let Err(e) = observe(
+                        &app,
+                        &d,
+                        epoch,
+                        generation,
+                        &client,
+                        target,
+                        matches!(turn, Turn::User(..)),
+                    )
+                    .await
+                    {
+                        if !matches!(update, Ok(Update::Working | Update::Approval)) {
+                            return Err(format!("Check Actions before retrying. {e}"));
+                        }
+                    }
+                }
+                match update {
                     Ok(Update::Complete(text)) => return Ok(text),
                     Ok(Update::Failed(message)) => return Err(message),
                     Ok(update) => {
@@ -437,8 +557,9 @@ async fn pump(app: AppHandle, d: Dive, epoch: u64, i: usize, work: u64) {
         let reply = turn.interpret(&text);
         if reply.stop {
             stop_work(&app, &mut s);
-        } else if let Some(task) = reply.task {
-            enqueue(&app, &d, &mut s, Turn::Job(task))
+        } else if reply.task.is_some() {
+            s.view.error="Conversation returned a task instead of messaging Actions. Check T3 before retrying.".into();
+            continue;
         }
         if !reply.say.is_empty() || reply.card.is_some() {
             remember(&mut s, false, &reply.say, reply.card);
@@ -467,7 +588,11 @@ mod tests {
         let mut s = d.lock();
         s.view.active = true;
         s.view.continuous = true;
-        s.lanes[0].push_back(Turn::Job("open".into()));
+        s.lanes[0].push_back(Turn::Watch(Run {
+            thread: "w".into(),
+            id: "r".into(),
+        }));
+        assert_eq!(queued_runs(&mut s)[0].id, "r");
         s.work_id += 1;
         assert!(!current(&s, 0, 0, 0));
         assert!(current(&s, 0, 1, 0));

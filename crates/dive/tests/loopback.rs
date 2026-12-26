@@ -104,10 +104,7 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                     if rpc == 3 { "tools" } else { "talk" }
                                 );
                                 assert_eq!(a["runtimeMode"], "full-access");
-                                assert_eq!(
-                                    a["interactionMode"],
-                                    if rpc == 3 { "default" } else { "plan" }
-                                );
+                                assert_eq!(a["interactionMode"], "default");
                                 if rpc == 4 {
                                     assert!(!a["message"].to_string().contains("main text"))
                                 }
@@ -134,6 +131,12 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                 json!({"threadId":"thread4","runId":"again"})
                             }
                             10 => {
+                                assert_eq!(p["name"], "t3_thread_read");
+                                assert_eq!(a["threadId"], "thread3");
+                                assert_eq!(a["runLimit"], 1);
+                                json!({"recentRuns":[{"runId":"direct","status":"running"}]})
+                            }
+                            11 => {
                                 assert_eq!(p["name"], "t3_thread_interrupt");
                                 assert_eq!(a["threadId"], "thread3");
                                 assert_eq!(a["runId"], "run3");
@@ -152,7 +155,7 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                 }
                 "/oauth/mcp/revoke" => {
                     assert_eq!(body, "token=fake");
-                    assert_eq!(rpc, 10);
+                    assert_eq!(rpc, 11);
                     return;
                 }
                 _ => panic!("unexpected endpoint"),
@@ -197,7 +200,6 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
         .launch(
             Launch {
                 title: "work",
-                conversation: false,
                 choice: &Choice {
                     model: "tools".into(),
                     ..Default::default()
@@ -213,7 +215,6 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
         .launch(
             Launch {
                 title: "conversation",
-                conversation: true,
                 choice: &Choice {
                     model: "talk".into(),
                     ..Default::default()
@@ -234,6 +235,7 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
         client.send(&side.thread, "next", "c").await.unwrap().id,
         "again"
     );
+    assert_eq!(client.latest(&main.thread).await.unwrap().id, "direct");
     client.interrupt(&main).await.unwrap();
     client.revoke().await;
     server.await.unwrap();

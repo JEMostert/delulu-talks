@@ -19,6 +19,8 @@ pub struct Assistant(Arc<Service>);
 struct Service {
     queue: OnceLock<Result<Queue, String>>,
     computer: Computer,
+    #[cfg(target_os = "linux")]
+    paint: crate::paint::Paint,
     speech: Speech,
     busy: Busy,
     locked: AtomicBool,
@@ -99,6 +101,8 @@ impl Assistant {
         Self(Arc::new(Service {
             queue: OnceLock::new(),
             computer: Computer::new(),
+            #[cfg(target_os = "linux")]
+            paint: Default::default(),
             speech,
             busy,
             locked: AtomicBool::new(false),
@@ -110,7 +114,18 @@ impl Assistant {
         let _ = self.0.stop_voice.set(Box::new(stop));
         self
     }
+    pub fn drawing(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        return self.0.paint.frame();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+    pub fn stop_drawing(&self) {
+        #[cfg(target_os = "linux")]
+        self.0.paint.stop();
+    }
     pub fn call(&self, request: Value) -> Result<Value, String> {
+        let before = self.0.stops.load(Ordering::Acquire);
         let op = request
             .get("op")
             .and_then(Value::as_str)
@@ -121,6 +136,18 @@ impl Assistant {
         match op {
             "dive_guard" => {
                 return Ok(json!({"stopGeneration":self.0.stops.load(Ordering::Acquire)}))
+            }
+            #[cfg(target_os = "linux")]
+            "kleki" => {
+                return self.0.paint.draw(&request, || {
+                    self.0.locked.load(Ordering::Acquire)
+                        || self.0.stops.load(Ordering::Acquire) != before
+                })
+            }
+            "drawing" => return Ok(json!(self.drawing())),
+            "stop_drawing" => {
+                self.stop_drawing();
+                return Ok(json!({}));
             }
             "computer" => {
                 let generation = self.0.stops.load(Ordering::Acquire);
@@ -178,6 +205,7 @@ impl Assistant {
             stop()
         }
         self.0.stops.fetch_add(1, Ordering::AcqRel);
+        self.stop_drawing();
         self.0.computer.stop()
     }
 

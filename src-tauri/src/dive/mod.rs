@@ -80,6 +80,7 @@ pub(crate) struct Snapshot {
     asked: String,
     reply: String,
     messages: Vec<Message>,
+    drawing: Option<String>,
     continuous: bool,
     paused: bool,
     profile: Option<Profile>,
@@ -113,6 +114,7 @@ struct State {
     hearing: bool,
     lanes: [std::collections::VecDeque<threads::Turn>; 2],
     work_id: u64,
+    worker_run: Option<Run>,
     listening: bool,
     transcribing: bool,
     overlay: Option<AbortHandle>,
@@ -247,20 +249,32 @@ fn session(app: &AppHandle) -> Dive {
     app.state::<Dive>().inner().clone()
 }
 
+fn stop_drawing(app: &AppHandle) {
+    if let Some(service) = app.try_state::<delulu_daemon::assistant::Assistant>() {
+        service.stop_drawing();
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = assistant::assistant(app, json!({"op":"stop_drawing"})).await;
+        });
+    }
+}
 pub(crate) fn end(app: &AppHandle) {
+    stop_drawing(app);
     let Some(d) = app.try_state::<Dive>() else {
         return;
     };
     let (voice, client, runs) = {
         let mut s = d.lock();
         let voice = s.clear_audio();
-        let runs = std::mem::take(&mut s.runs);
+        let mut runs = threads::queued_runs(&mut s);
+        runs.extend(std::mem::take(&mut s.runs).into_iter().flatten());
         s.reset();
         (voice, s.t3.clone(), runs)
     };
     media::cancel(app, voice);
     if let Some(client) = client {
-        for run in runs.into_iter().flatten() {
+        for run in runs {
             threads::interrupt(app.clone(), client.clone(), run);
         }
     }
@@ -428,7 +442,12 @@ pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
             }
         }
     }
-    let view = d.lock().snapshot();
+    let mut view = d.lock().snapshot();
+    if view.active {
+        view.drawing = app
+            .try_state::<delulu_daemon::assistant::Assistant>()
+            .and_then(|a| a.drawing());
+    }
     Ok(view)
 }
 

@@ -159,7 +159,6 @@ pub struct Effort {
 /// How a new thread starts.
 pub struct Launch<'a> {
     pub title: &'a str,
-    pub conversation: bool,
     pub choice: &'a Choice,
     pub message: &'a str,
 }
@@ -291,7 +290,7 @@ impl Client {
                 "t3_thread_launch",
                 json!({
                     "scratch":true,"title":launch.title,"runtimeMode":"full-access",
-                    "interactionMode":if launch.conversation {"plan"} else {"default"},"modelSelection":launch.choice.selection(),
+                    "interactionMode":"default","modelSelection":launch.choice.selection(),
                     "message":launch.message,"clientRequestId":request
                 }),
             )
@@ -336,6 +335,17 @@ impl Client {
             .await?;
         parse_update(&v, run)
     }
+    /// Observe the real run started by Conversation via t3_thread_send.
+    /// The agent's prose is never a receipt or a reason to resend a job.
+    pub async fn latest(&self, thread: &str) -> Result<Run> {
+        let v = self
+            .call(
+                "t3_thread_read",
+                json!({"threadId":thread,"limit":1,"runLimit":1,"maxCharsPerItem":128}),
+            )
+            .await?;
+        latest_run(thread, &v)
+    }
     pub async fn exists(&self, thread: &str) -> Result<bool> {
         match self
             .call("t3_thread_read", json!({"threadId":thread,"limit":1}))
@@ -371,6 +381,16 @@ impl Client {
     }
 }
 
+fn latest_run(thread: &str, v: &Value) -> Result<Run> {
+    let id = v["recentRuns"][0]["runId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(Fault::Protocol)?;
+    Ok(Run {
+        thread: thread.into(),
+        id: id.into(),
+    })
+}
 fn run(v: &Value) -> Result<Run> {
     let key = |field: &str| {
         v[field]

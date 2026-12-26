@@ -31,6 +31,7 @@ pub enum Phase {
 
 #[derive(Deserialize)]
 pub struct Cue {
+    pub drawing: Option<String>,
     pub state: Phase,
     pub level: Option<f32>,
     pub label: Option<String>,
@@ -83,6 +84,8 @@ pub struct Pearl {
     card: Option<Card>,
     /// The caption and card, laid out once and reused while the pearl moves.
     panel: Option<Pixmap>,
+    drawing: Option<String>,
+    canvas: Option<Pixmap>,
 }
 
 impl Pearl {
@@ -120,7 +123,19 @@ impl Pearl {
         }
         let label: String = cue.label.unwrap_or_default().chars().take(400).collect();
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        let panel_changed = self.label != label || self.card != cue.card;
+        let drawing_changed = self.drawing != cue.drawing;
+        if drawing_changed {
+            use base64::Engine;
+            self.drawing = cue.drawing;
+            self.canvas = self.drawing.as_ref().and_then(|s| {
+                let data = base64::engine::general_purpose::STANDARD.decode(s).ok()?;
+                if data.get(16..24)? != [0, 0, 1, 184, 0, 0, 1, 128] {
+                    return None;
+                }
+                Pixmap::decode_png(&data).ok()
+            });
+        }
+        let panel_changed = drawing_changed || self.label != label || self.card != cue.card;
         if panel_changed {
             self.label = label;
             self.card = cue.card;
@@ -327,7 +342,20 @@ impl Renderer {
         let scale = size.0 as f32 / SIZE.0 as f32;
         let extent = (CENTER * scale).ceil() as u32;
         let top = (2 * extent).min(size.1);
-        if pearl.label.is_empty() && pearl.card.is_none() {
+        if let Some(canvas) = &pearl.canvas {
+            if pearl.panel.as_ref().is_none_or(|p| p.width() != size.0) {
+                let mut panel = Pixmap::new(size.0, (384. * scale).round() as u32)?;
+                panel.draw_pixmap(
+                    0,
+                    0,
+                    canvas.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    tiny_skia::Transform::from_scale(scale, scale),
+                    None,
+                );
+                pearl.panel = Some(panel);
+            }
+        } else if pearl.label.is_empty() && pearl.card.is_none() {
             pearl.panel = None;
         } else if pearl.panel.as_ref().is_none_or(|p| p.width() != size.0) {
             // Typeset and rasterised once, even when the pearl above it moves
@@ -384,6 +412,7 @@ mod tests {
 
     fn cue(state: Phase, level: f32, label: &str) -> Cue {
         Cue {
+            drawing: None,
             state,
             level: Some(level),
             label: Some(label.to_owned()),

@@ -1133,6 +1133,7 @@ name = "delulu-computer"
 version = "1.9.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "png",
  "rustix",
  "serde",
@@ -1298,6 +1299,7 @@ dependencies = [
 name = "delulu-pill"
 version = "1.9.0"
 dependencies = [
+ "base64 0.22.1",
  "libc",
  "serde",
  "serde_json",

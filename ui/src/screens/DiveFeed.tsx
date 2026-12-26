@@ -92,6 +92,7 @@ export function Feed({
   copy: (text: string) => void;
 }) {
   const { messages, asked, reply, card } = session;
+  const drawing = Boolean(session.drawing);
   const feed = useRef<HTMLDivElement>(null);
   const top = useRef(0);
   const follow = useRef(true);
@@ -101,7 +102,14 @@ export function Feed({
     const el = feed.current!;
     const last = el.firstElementChild?.lastElementChild as HTMLElement | null;
     if (follow.current && last) el.scrollTop = last.offsetTop - 12;
-  }, [messages.length, messages.at(-1)?.text, asked, reply, card?.title]);
+  }, [
+    messages.length,
+    messages.at(-1)?.text,
+    asked,
+    reply,
+    card?.title,
+    drawing,
+  ]);
   return (
     <div
       className="dive-feed"
@@ -126,6 +134,15 @@ export function Feed({
             {m.card && <Artifact card={m.card} />}
           </div>
         ))}
+        {session.drawing && (
+          <figure className="dive-drawing">
+            <figcaption>Kleki · Separate canvas</figcaption>
+            <img
+              src={`data:image/png;base64,${session.drawing}`}
+              alt="Live Kleki canvas with Dive’s oyster pointer"
+            />
+          </figure>
+        )}
         {asked && (
           <div className="dive-turn">
             <Reply copy={copy} user text={asked} />

@@ -46,7 +46,7 @@ const steps: Record<
 const examples = [
   "Open my latest T3 Code thread",
   "What’s open on my desktop?",
-  "Make a checklist for today",
+  "Draw a cat in Kleki",
 ];
 
 /** What the screen says right now, in one title and one line. */

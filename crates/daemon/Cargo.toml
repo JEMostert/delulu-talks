@@ -34,6 +34,7 @@ zbus.workspace = true
 # Only what the daemon uses; no `full`, so no blocking-pool extras or fs.
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "sync", "time", "signal", "macros"] }
 
-[dev-dependencies]
 tempfile = "3"
+
+[dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }

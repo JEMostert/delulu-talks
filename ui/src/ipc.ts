@@ -310,6 +310,7 @@ export type DiveRequest =
   | { op: "configure"; profile: DiveProfile }
   | { op: "send"; text: string; local: boolean };
 export type DiveSnapshot = {
+  drawing?: string | null;
   active: boolean;
   phase:
     | "off"
