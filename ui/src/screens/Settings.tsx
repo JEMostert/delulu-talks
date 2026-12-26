@@ -87,6 +87,20 @@ export function Settings({ state }: { state: AppState }) {
             />
           </Line>
         </section>
+        <details className="glass-card dive-tools">
+          <summary>Advanced tools</summary>
+          <div className="work-actions">
+            {(["Assistant", "Tasks", "Computer"] as const).map((page) => (
+              <button
+                key={page}
+                className="button small"
+                onClick={() => state.navigate(page)}
+              >
+                {page}
+              </button>
+            ))}
+          </div>
+        </details>
         <section className="glass-card" aria-labelledby="settings-about">
           <h2 id="settings-about" className="card-label">
             About

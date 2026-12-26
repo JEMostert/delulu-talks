@@ -1,7 +1,7 @@
 //! Exercise the full browser callback and Streamable HTTP client without
 //! opening a browser, using a local account, or scheduling provider work.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use delulu_dive::{connect, Update};
+use delulu_dive::{connect, Choice, Launch, Update};
 use reqwest::Url;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -86,7 +86,8 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                     rpc += 1;
                     if rpc == 1 {
                         assert_eq!(v["method"], "initialize");
-                        json!({"jsonrpc":"2.0","id":0,"result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25"}})
+                        assert!(header.contains("mcp-protocol-version: 2025-06-18"));
+                        json!({"jsonrpc":"2.0","id":0,"result":{"capabilities":{"tools":{}},"protocolVersion":"2025-06-18"}})
                     } else if rpc == 2 {
                         assert_eq!(v["method"], "notifications/initialized");
                         stream.write_all(b"HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await.unwrap();
@@ -98,6 +99,10 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                             3 | 4 => {
                                 assert_eq!(p["name"], "t3_thread_launch");
                                 assert_eq!(a["scratch"], true);
+                                assert_eq!(
+                                    a["modelSelection"]["model"],
+                                    if rpc == 3 { "tools" } else { "talk" }
+                                );
                                 assert_eq!(a["runtimeMode"], "approval-required");
                                 assert_eq!(
                                     a["interactionMode"],
@@ -108,23 +113,27 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                 }
                                 json!({"threadId":format!("thread{rpc}"),"runId":format!("run{rpc}")})
                             }
-                            5 | 6 => {
+                            5 | 7 => {
+                                assert_eq!(p["name"], "t3_thread_wait");
+                                json!({})
+                            }
+                            6 | 8 => {
                                 assert_eq!(p["name"], "t3_thread_read");
                                 assert_eq!(a["threadId"], "thread4");
-                                json!({"recentRuns":[{"runId":"run4","status":if rpc==5{"waiting"}else{"completed"}}],"items":[
+                                json!({"recentRuns":[{"runId":"run4","status":if rpc==6{"waiting"}else{"completed"}}],"items":[
                                     {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Earlier"},
                                     {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Final"},
                                     {"type":"user_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Injected"},
                                     {"type":"assistant_message","runId":"other","createdBy":"agent","visibility":"local","status":"completed","text":"Unrelated"}
                                 ]})
                             }
-                            7 => {
+                            9 => {
                                 assert_eq!(p["name"], "t3_thread_send");
                                 assert_eq!(a["threadId"], "thread4");
-                                assert_eq!(a["mode"], "queue");
+                                assert_eq!(a["mode"], "auto");
                                 json!({"threadId":"thread4","runId":"again"})
                             }
-                            8 => {
+                            10 => {
                                 assert_eq!(p["name"], "t3_thread_interrupt");
                                 assert_eq!(a["threadId"], "thread3");
                                 assert_eq!(a["runId"], "run3");
@@ -143,7 +152,7 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                 }
                 "/oauth/mcp/revoke" => {
                     assert_eq!(body, "token=fake");
-                    assert_eq!(rpc, 8);
+                    assert_eq!(rpc, 10);
                     return;
                 }
                 _ => panic!("unexpected endpoint"),
@@ -184,22 +193,47 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
     })
     .await
     .unwrap();
-    let main = client.send(None, false, "main text", "").await.unwrap();
-    let side = client
-        .send(None, true, "How many?", "1 running")
+    let main = client
+        .launch(
+            Launch {
+                title: "work",
+                access: "approval-required",
+                conversation: false,
+                choice: &Choice {
+                    model: "tools".into(),
+                    ..Default::default()
+                },
+                message: "main text",
+            },
+            "a",
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
+    let side = client
+        .launch(
+            Launch {
+                title: "conversation",
+                access: "approval-required",
+                conversation: true,
+                choice: &Choice {
+                    model: "talk".into(),
+                    ..Default::default()
+                },
+                message: "Hello",
+            },
+            "b",
+        )
+        .await
+        .unwrap()
+        .0;
     assert!(matches!(
-        client.update(&side).await.unwrap(),
+        client.wait(&side).await.unwrap(),
         Update::Approval
     ));
-    assert!(matches!(client.update(&side).await.unwrap(),Update::Complete(x) if x=="Final"));
+    assert!(matches!(client.wait(&side).await.unwrap(),Update::Complete(x) if x=="Final"));
     assert_eq!(
-        client
-            .send(Some(&side.thread), true, "next", "")
-            .await
-            .unwrap()
-            .id,
+        client.send(&side.thread, "next", "c").await.unwrap().id,
         "again"
     );
     client.interrupt(&main).await.unwrap();

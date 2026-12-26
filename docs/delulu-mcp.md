@@ -18,6 +18,7 @@ With those arguments, call `delulu_submit` with `{"kind":"draft","text":"Follow 
 | --- | --- |
 | `--submit` | `delulu_submit` accepts `draft`, `actions` or `editor` and text. `delulu_tasks`, `delulu_result` and `delulu_cancel` work on this process's submissions. An editor request waits for a handoff. **Save as file** is available in Tasks. |
 | `--tasks` | `delulu_tasks` and `delulu_result` can read queue capacity, worker count and **all** clients' task previews, outputs and diagnostics. Cancellation stays limited to this process's submissions. |
+| `--navigate` | `delulu_navigate` can list apps and window titles, switch focus, start an app and request a T3 thread, file, folder or web address. This grant permits visible desktop changes through Niri independently of the queue. See [navigation](niri-computer.md). |
 | `--windows` | `delulu_windows` shares [Niri window metadata](niri-computer.md), including titles. The first call may report that observation is still connecting. |
 | `--windows --capture` | `delulu_capture` accepts a single-use `token` from the last window list. It returns one PNG and dimensions. No full-screen fallback. After a stop invalidates observation, relaunch the bridge to observe again. |
 | `--submit --audio-root DIR` | `delulu_transcribe` takes an absolute `audio` path to a regular 16 kHz mono PCM16 WAV under that directory. |

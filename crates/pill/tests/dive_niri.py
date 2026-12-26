@@ -145,6 +145,28 @@ def test(home, binary):
                DELULU_NO_PORTALS="1", WEBKIT_DISABLE_DMABUF_RENDERER="1",
                DELULU_PILL=binary)
 
+    # Navigation changes focus only when explicitly requested. The synthetic
+    # windows share a GTK client and never receive synthetic keys or clicks.
+    other = Gtk.Window()
+    other.set_title("Dive Navigation Fixture")
+    other.show_all()
+    pump(.35)
+    second = msg("focused-window")
+    assert second["id"] != target["id"]
+
+    def desktop(*args):
+        data = sp.check_output([daemon, "desktop", *args], env=env, timeout=6)
+        pump(.15)
+        return json.loads(data)["switched"]["id"]
+
+    assert desktop("focus", str(target["id"])) == target["id"]
+    assert desktop("go", "Dive Navigation Fixture") == second["id"]
+    assert msg("focused-window")["id"] == second["id"]
+    other.destroy()
+    pump(.35)
+    check(False)
+    print("Explicit navigation by Niri ID and window title OK")
+
     def await_layer(visible):
         for _ in range(160):
             pump(.05)

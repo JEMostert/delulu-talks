@@ -308,3 +308,26 @@ fn capture_requires_recent_selection_and_returns_only_the_matching_png() {
     assert_eq!(h.call("delulu_capture", token)["isError"], true);
     ipc.join().unwrap();
 }
+
+#[test]
+fn desktop_navigation_needs_its_own_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut observer = Host::new(dir.path(), &["--windows"]);
+    observer.initialize();
+    assert_eq!(
+        observer.request(
+            "tools/call",
+            json!({"name":"delulu_navigate","arguments":{"action":"apps","target":"*"}})
+        )["error"]["code"],
+        -32602
+    );
+    let mut h = Host::new(dir.path(), &["--navigate"]);
+    h.initialize();
+    assert!(h.success("delulu_navigate", json!({"action":"apps","target":"*"}))["apps"].is_array());
+    for action in ["click", "spawn", "type"] {
+        assert_eq!(
+            h.call("delulu_navigate", json!({"action":action,"target":"*"}))["isError"],
+            true
+        );
+    }
+}

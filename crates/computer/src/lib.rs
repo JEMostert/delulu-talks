@@ -9,6 +9,8 @@ pub use gesture::{Gesture, Key, Point};
 #[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
+pub mod navigate;
+#[cfg(target_os = "linux")]
 mod niri;
 
 #[derive(Clone, Serialize)]

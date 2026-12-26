@@ -132,7 +132,9 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                assistant::cancel_voice(window.app_handle());
+                if !dive::desktop_listening(window.app_handle()) {
+                    assistant::cancel_voice(window.app_handle());
+                }
                 window.state::<Previews>().cancel();
                 let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
@@ -378,7 +380,9 @@ fn run_app() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                assistant::cancel_voice(window.app_handle());
+                if !dive::desktop_listening(window.app_handle()) {
+                    assistant::cancel_voice(window.app_handle());
+                }
                 window.state::<Previews>().cancel();
                 let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();

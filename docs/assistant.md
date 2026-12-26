@@ -1,6 +1,6 @@
 # Assistant and Tasks
 
-Talks keeps its hotkey, microphone, pearl and insertion path. To delegate work, open **Assistant** and type or record. Review the text and choose an action before **Send to Tasks**. Recording ends after 55 seconds. Starting dictation discards an unfinished Assistant recording. The spoken reply option reads a short English status while Tasks is open. It requires the installed Voice model and never reads the task contents aloud.
+Talks keeps its hotkey, microphone, pearl and insertion path. For manual workflows, open **Settings → Advanced tools → Assistant** and type or record. Review the text and choose an action before **Send to Tasks**. Recording ends after 55 seconds. Starting dictation discards an unfinished Assistant recording. The spoken reply option reads a short English status while Tasks is open. It requires the installed Voice model and never reads the task contents aloud.
 
 ## A meeting with project tests
 

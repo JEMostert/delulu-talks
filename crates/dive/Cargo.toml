@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Local Delulu Dive session protocol and T3 MCP client"
 
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 sha2.workspace = true

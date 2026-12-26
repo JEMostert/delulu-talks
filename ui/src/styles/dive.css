@@ -363,3 +363,73 @@
 .dive-dialog .work-actions {
   justify-content: flex-end;
 }
+.dive-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, auto);
+  gap: 10px;
+}
+.dive-picker label:only-child {
+  grid-column: 1/-1;
+}
+.dive-dialog {
+  width: min(500px, 92vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.dive-picker select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 5px;
+  padding: 8px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.dive-picker label {
+  min-width: 0;
+}
+.dive-turn {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.dive-card {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.dive-card p,
+.dive-card ul {
+  margin: 6px 0;
+}
+.dive-plot {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.dive-plot meter {
+  width: 100%;
+}
+.dive-tools summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.dive-tools .work-actions {
+  margin-top: 12px;
+}
+.dive-voice .button {
+  padding-inline: 13px;
+}
+@media (max-height: 680px) {
+  .dive-well {
+    padding: 16px;
+  }
+  .dive-voice .work-actions {
+    margin-block: 12px 18px;
+  }
+}

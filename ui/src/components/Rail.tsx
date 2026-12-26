@@ -10,9 +10,6 @@ const groups: { page: Page; icon: IconName }[][] = [
   [
     { page: "Dictate", icon: "mic" },
     { page: "Dive", icon: "dive" },
-    { page: "Assistant", icon: "assistant" },
-    { page: "Tasks", icon: "tasks" },
-    { page: "Computer", icon: "system" },
   ],
   [
     { page: "Vocabulary", icon: "book" },
@@ -101,10 +98,10 @@ export function Rail({
           className="rail-stop"
           disabled={stopping}
           onClick={onStop}
-          data-tip="Cancel running and waiting tasks, stop Computer and end Dive"
+          data-tip="End Dive and stop all background work"
         >
           <span className="voice-stop" aria-hidden="true" />
-          {stopping ? "Stopping…" : "Stop all tasks"}
+          {stopping ? "Stopping…" : "Stop all"}
         </button>
         {radioShown && (
           <MiniPlayer radio={radio} onOpen={() => onNavigate("Delulu FM")} />

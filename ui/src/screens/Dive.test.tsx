@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  byteLength,
-  currentApproval,
-  localCommand,
-  maxBytes,
-  type Approval,
-} from "../dive";
+import { byteLength, localCommand, maxBytes } from "../dive";
 import type { DiveSnapshot } from "../ipc";
 import { pearlTarget } from "../pearl/model";
 import type { AppState } from "../state";
@@ -17,13 +11,15 @@ const session: DiveSnapshot = {
   phase: "idle",
   overlay: true,
   level: 0,
-  speak: false,
   captions: false,
   transcript: "",
   asked: "",
   reply: "",
-  mainReply: "",
-  companionReply: "",
+  providers: [],
+  profile: null,
+  continuous: false,
+  messages: [],
+
   mainApproval: false,
   companionApproval: false,
   card: null,
@@ -47,13 +43,14 @@ function render(snapshot: Partial<DiveSnapshot> = {}, draft = "") {
 test("Dive starts local and a transcript cannot directly send to T3", () => {
   const html = render({ transcript: "Check my mail." }, "Check my mail.");
   expect(html).toContain("Check my mail.");
-  expect(html).toMatch(/checked="" value="local"/);
+  expect(html).not.toContain("Send to Tasks");
   expect(html).not.toContain("Send to T3");
   expect(html).toContain("Run locally");
   expect(render({ t3: false })).not.toContain("T3 Main");
   expect(render({ active: false, phase: "off" })).toContain("Start Dive");
   expect(render({ phase: "listening" })).toContain("Finish &amp; review");
-  expect(render({ phase: "speaking" })).toContain("Stop speaking");
+  expect(html).not.toContain("Speak replies");
+  expect(html).toContain("Show replies under the pearl");
 });
 
 test("only explicit local commands run and multiline text survives", () => {
@@ -73,70 +70,49 @@ test("only explicit local commands run and multiline text survives", () => {
   }
 });
 
-test("Main and Companion approvals are bound to message, thread and provider", () => {
-  const approval: Approval = {
-    target: "main",
-    endpoint: session.endpoint,
-    thread: null,
-    text: "Send this",
+test("one conversation, no destination selector, explicit live microphone control", () => {
+  const choice = { instance: "fixture", model: "voice", options: {} };
+  const profile = {
+    conversation: choice,
+    action: { ...choice, model: "action" },
+    automatic: false,
+    pauseMs: 1200,
   };
-  const allowed = (patch: Partial<DiveSnapshot>) =>
-    currentApproval(approval, { ...session, ...patch }, approval.text);
-  expect(allowed({})).toBe(true);
-  for (const patch of [
-    { main: "other" },
-    { busy: true },
-    { active: false },
-    { t3: false },
-    { endpoint: "changed" },
-    { phase: "listening" },
-  ] as const) {
-    expect(allowed(patch)).toBe(false);
-  }
-  expect(currentApproval(approval, session, "Updated")).toBe(false);
-  const companion = { ...approval, target: "companion" } as const;
-  expect(
-    currentApproval(companion, { ...session, busy: true }, approval.text),
-  ).toBe(true);
-  expect(
-    currentApproval(
-      companion,
-      { ...session, companionBusy: true },
-      approval.text,
-    ),
-  ).toBe(false);
-  const long = "🌊".repeat(maxBytes / 4 + 1);
-  expect(byteLength(long)).toBeGreaterThan(maxBytes);
-  expect(currentApproval({ ...approval, text: long }, session, long)).toBe(
-    false,
-  );
-});
-
-test("live replies and cards are escaped text even with concurrent work", () => {
   const html = render({
+    profile,
     busy: true,
-    mainReply: "Main result",
-    reply: "Local update",
-    companionReply: "<script>blocked</script>",
-    card: { title: "Local tasks", rows: [{ label: "Waiting", value: "2" }] },
+    mainApproval: true,
+    messages: [
+      {
+        user: false,
+        text: "<script>blocked</script>",
+        card: {
+          title: "Plan",
+          text: "",
+          rows: [["Time", "2"]],
+          bars: [["Done", 3]],
+          items: ["Open"],
+        },
+      },
+    ],
   });
-  expect(html).toContain("T3 Main is working");
-  expect(html).toContain("Local update");
-  expect(html).toContain("Main result");
-  expect(render({ busy: true, mainApproval: true })).toContain(
-    "T3 Main needs your approval",
-  );
-  expect(render({ companionBusy: true, companionApproval: true })).toContain(
-    "Companion needs your approval",
-  );
+  expect(html).toContain("Start listening");
+  expect(html).toContain("approval in T3");
   expect(html).toContain("&lt;script&gt;blocked&lt;/script&gt;");
-  expect(html).toContain("<dt>Waiting</dt><dd>2</dd>");
-  expect(html).toContain("Open Tasks");
+  expect(html).toContain("<meter");
+  expect(html).not.toMatch(/Open Tasks|Companion|T3 Main|destination/);
+  expect(render({ profile, continuous: true, phase: "working" })).toContain(
+    "Stop listening",
+  );
+  expect(render({ profile, overlay: false })).not.toContain("Start listening");
+  expect(byteLength("🌊".repeat(maxBytes / 4 + 1))).toBeGreaterThan(maxBytes);
 });
 
-test("only Companion checklists become local controls, at most twelve", () => {
+test("only Delulu checklists become local controls, at most twelve", () => {
   const one = "- [x] Already done";
-  expect(render({ companionReply: one })).toContain(one);
+  expect(
+    render({ messages: [{ user: false, text: one, card: null }] }),
+  ).toContain(one);
   const list = [
     "Plan",
     one,
@@ -144,9 +120,11 @@ test("only Companion checklists become local controls, at most twelve", () => {
     ...Array.from({ length: 11 }, (_, i) => `- [ ] Task ${i + 3}`),
     "End",
   ].join("\n");
-  expect(render({ mainReply: list })).not.toContain("Companion checklist");
-  const html = render({ companionReply: list })
-    .split('aria-label="Companion checklist"')[1]
+  expect(
+    render({ messages: [{ user: true, text: list, card: null }] }),
+  ).not.toContain("Checklist");
+  const html = render({ messages: [{ user: false, text: list, card: null }] })
+    .split('aria-label="Checklist"')[1]
     .split("</div>")[0];
   expect(html.match(/type="checkbox"/g)).toHaveLength(12);
   expect(html.match(/checked=""/g)).toHaveLength(1);
@@ -155,12 +133,9 @@ test("only Companion checklists become local controls, at most twelve", () => {
   expect(html).toContain("- [ ] Task 13\nEnd");
 });
 
-test("Dive's listening and speaking waves respond to voice in distinct colors", () => {
+test("Dive's pearl responds to the microphone and rests when idle", () => {
   const mic = pearlTarget("dive-listening", null);
-  const reply = pearlTarget("dive-speaking", null);
   expect(mic.voice).toBe(1);
-  expect(reply.voice).toBe(1);
-  expect(mic.halo).not.toEqual(reply.halo);
   expect(pearlTarget("dive-thinking", null).rings).toBeGreaterThan(0);
   expect(pearlTarget("dive-idle", null).voice).toBe(0);
 });

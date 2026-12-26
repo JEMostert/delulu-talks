@@ -1,5 +1,3 @@
-import type { DiveSnapshot, DiveTarget } from "./ipc";
-
 export const maxBytes = 6000;
 export const byteLength = (text: string) =>
   new TextEncoder().encode(text).length;
@@ -12,7 +10,7 @@ export function localCommand(input: string) {
   if (!match) return;
   const prefix = match[1].toLowerCase();
   return {
-    label: "Send to Tasks",
+    label: "Run locally",
     text: prefix + " " + match[2],
   };
 }
@@ -35,31 +33,4 @@ export function checklist(text: string) {
   if (count < 2) return;
   if (start < lines.length) parts.push({ text: lines.slice(start).join("\n") });
   return parts;
-}
-
-export type Approval = {
-  target: Exclude<DiveTarget, "local">;
-  text: string;
-  endpoint: string;
-  thread: string | null;
-};
-
-// A dialog approves exactly one piece of text and one destination. A change
-// from outside the window (including another voice capture) invalidates it.
-export function currentApproval(
-  approval: Approval,
-  session: DiveSnapshot,
-  draft: string,
-) {
-  return (
-    session.active &&
-    session.t3 &&
-    session.phase !== "listening" &&
-    approval.endpoint === session.endpoint &&
-    approval.thread === session[approval.target] &&
-    !(approval.target === "main" ? session.busy : session.companionBusy) &&
-    approval.text === draft.trim() &&
-    !!approval.text &&
-    byteLength(approval.text) <= maxBytes
-  );
 }

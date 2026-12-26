@@ -3,7 +3,7 @@ import * as ipc from "./ipc";
 import type { Page } from "./state";
 
 // Keep review text in memory across page changes. Nothing in this hook sends
-// a transcript. Only a specific button in the Dive composer can do that.
+// a transcript. Live speech is handled entirely by the native session.
 export function useDive(
   visible: boolean,
   navigate: (page: Page) => void,

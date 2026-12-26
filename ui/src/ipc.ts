@@ -254,38 +254,64 @@ export const taskResult = (id: string) =>
   });
 export const assistantVoice = (action: "start" | "stop" | "cancel") =>
   invoke<string>("assistant_voice", { action });
-export type DiveTarget = "local" | "main" | "companion";
+export type DiveChoice = {
+  instance: string;
+  model: string;
+  options: Record<string, string>;
+};
+export type DiveProfile = {
+  conversation: DiveChoice;
+  action: DiveChoice;
+  automatic: boolean;
+  pauseMs: number;
+};
+export type DiveProvider = {
+  id: string;
+  name: string;
+  models: {
+    id: string;
+    label: string;
+    effort: null | { id: string; values: string[]; default: string | null };
+  }[];
+};
+export type DiveCard = {
+  title: string;
+  text: string;
+  items: string[];
+  rows: [string, string][];
+  bars: [string, number][];
+};
 export type DiveRequest =
   | {
       op:
         | "status"
         | "start"
         | "end"
+        | "continuous"
         | "listen"
         | "finish"
         | "cancel"
-        | "silence"
         | "check"
         | "forget"
         | "disconnect";
     }
   | { op: "connect"; url: string }
-  | { op: "options"; speak: boolean; captions: boolean }
-  | { op: "send"; text: string; target: DiveTarget };
+  | { op: "options"; captions: boolean }
+  | { op: "configure"; profile: DiveProfile }
+  | { op: "send"; text: string; local: boolean };
 export type DiveSnapshot = {
   active: boolean;
   phase:
     | "off"
     | "idle"
     | "listening"
+    | "working"
     | "thinking"
-    | "speaking"
     | "attention"
     | "done"
     | "error";
   level: number;
   overlay: boolean;
-  speak: boolean;
   captions: boolean;
   transcript: string;
   reply: string;
@@ -298,10 +324,13 @@ export type DiveSnapshot = {
   busy: boolean;
   asked: string;
   companionBusy: boolean;
-  mainReply: string;
+  continuous: boolean;
+  providers: DiveProvider[];
+  profile: DiveProfile | null;
+  messages: { user: boolean; text: string; card: DiveCard | null }[];
   mainApproval: boolean;
   companionApproval: boolean;
-  companionReply: string;
+
   card: { title: string; rows: { label: string; value: string }[] } | null;
 };
 export const dive = (request: DiveRequest) =>

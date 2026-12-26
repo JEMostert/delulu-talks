@@ -93,7 +93,6 @@ export function Pearl({
           mode === "needsSetup" ||
           (mode.startsWith("dive-") &&
             mode !== "dive-listening" &&
-            mode !== "dive-speaking" &&
             mode !== "dive-thinking")) &&
         !flash;
       if (calm && now - lastPaint < 40) return;

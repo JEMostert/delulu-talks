@@ -2,12 +2,16 @@
 //! layer and concentric pressure waves. Animation is a function of elapsed
 //! time and the incoming audio envelope, independent of display refresh rate.
 
-use super::{clear_prefix, rounded, Frame, Renderer};
-use crate::text::Font;
-use serde::Deserialize;
-use tiny_skia::{FillRule, IntRect, Paint, Pixmap, Transform};
+#[path = "panel.rs"]
+mod panel;
 
-pub const SIZE: (i32, i32) = (360, 154);
+use super::{clear_prefix, Frame, Renderer};
+use serde::Deserialize;
+use tiny_skia::{IntRect, Pixmap};
+
+/// Room for the pearl with a caption and a card. The surface is click-through
+/// and transparent, and only the part with something in it is drawn.
+pub const SIZE: (i32, i32) = (440, 640);
 const CENTER: f32 = 48.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
@@ -18,6 +22,7 @@ pub enum Phase {
     Idle,
     Listening,
     Thinking,
+    Working,
     Speaking,
     Attention,
     Done,
@@ -29,6 +34,18 @@ pub struct Cue {
     pub state: Phase,
     pub level: Option<f32>,
     pub label: Option<String>,
+    pub card: Option<Card>,
+}
+
+/// Something easier to see than to hear. Plain data, drawn as text and bars.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Card {
+    pub title: String,
+    pub text: String,
+    pub rows: Vec<(String, String)>,
+    pub items: Vec<String>,
+    pub bars: Vec<(String, f32)>,
 }
 
 type Color = [f32; 3];
@@ -43,6 +60,7 @@ impl Phase {
             Self::Idle | Self::Hidden => [0.71, 0.84, 1.0],
             Self::Listening => [0.21, 0.97, 0.89],
             Self::Thinking => [0.70, 0.52, 1.0],
+            Self::Working => [0.36, 0.72, 1.0],
             Self::Speaking => [1.0, 0.50, 0.77],
             Self::Attention => [1.0, 0.76, 0.29],
             Self::Done => [0.23, 1.0, 0.61],
@@ -62,7 +80,9 @@ pub struct Pearl {
     since_level: f32,
     pub reduce_motion: bool,
     label: String,
-    caption: Option<Pixmap>,
+    card: Option<Card>,
+    /// The caption and card, laid out once and reused while the pearl moves.
+    panel: Option<Pixmap>,
 }
 
 impl Pearl {
@@ -76,7 +96,7 @@ impl Pearl {
             && (self.age < 2.
                 || matches!(
                     self.phase,
-                    Phase::Listening | Phase::Thinking | Phase::Speaking
+                    Phase::Listening | Phase::Thinking | Phase::Working | Phase::Speaking
                 ))
     }
 
@@ -98,17 +118,13 @@ impl Pearl {
             self.phase = cue.state;
             self.age = 0.;
         }
-        let label = cue.label.unwrap_or_default();
-        let caption_changed = self.label != label;
-        if caption_changed {
-            self.label = label
-                .chars()
-                .take(200)
-                .collect::<String>()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.caption = None;
+        let label: String = cue.label.unwrap_or_default().chars().take(400).collect();
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        let panel_changed = self.label != label || self.card != cue.card;
+        if panel_changed {
+            self.label = label;
+            self.card = cue.card;
+            self.panel = None;
         }
         self.target =
             if self.reduce_motion || !matches!(cue.state, Phase::Listening | Phase::Speaking) {
@@ -117,7 +133,7 @@ impl Pearl {
                 cue.level.unwrap_or_default().clamp(0., 1.)
             };
         self.since_level = 0.;
-        changed || caption_changed
+        changed || panel_changed
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -179,6 +195,7 @@ impl Light {
             Phase::Listening => 0.20,
             Phase::Speaking => 0.55,
             Phase::Thinking => 0.75,
+            Phase::Working => 0.42,
             Phase::Attention | Phase::Error => 0.35,
             _ => 0.,
         };
@@ -309,17 +326,28 @@ impl Renderer {
         }
         let scale = size.0 as f32 / SIZE.0 as f32;
         let extent = (CENTER * scale).ceil() as u32;
-        let inset = if pearl.label.is_empty() {
+        let top = (2 * extent).min(size.1);
+        if pearl.label.is_empty() && pearl.card.is_none() {
+            pearl.panel = None;
+        } else if pearl.panel.as_ref().is_none_or(|p| p.width() != size.0) {
+            // Typeset and rasterised once, even when the pearl above it moves
+            // at the full display refresh rate.
+            pearl.panel = panel::draw(
+                &self.font,
+                &pearl.label,
+                pearl.card.as_ref(),
+                scale,
+                (size.0, size.1 - top),
+            );
+        }
+        let below = pearl.panel.as_ref().map_or(0, Pixmap::height);
+        let inset = if below == 0 {
             (size.0 / 2).saturating_sub(extent)
         } else {
             0
         };
         let width = size.0 - 2 * inset;
-        let height = if pearl.label.is_empty() {
-            (2 * extent).min(size.1)
-        } else {
-            size.1
-        };
+        let height = top + below;
         let rect = IntRect::from_xywh(inset as i32, 0, width, height)?;
         let frame = clear_prefix(&mut self.frame, width as usize * height as usize * 4);
         let light = Light::new(pearl);
@@ -342,101 +370,10 @@ impl Renderer {
                 *pixel = light.pixel(x, y, scale);
             }
         }
-        if !pearl.label.is_empty() {
-            // A static caption is typeset and rasterised once, even when the
-            // pearl above it is moving at the full display refresh rate.
-            let top = (2 * extent).min(height);
-            let h = height - top;
-            if !pearl
-                .caption
-                .as_ref()
-                .is_some_and(|p| p.width() == width && p.height() == h)
-            {
-                let mut out = Pixmap::new(width, h)?;
-                caption(&mut out, &self.font, scale, &pearl.label);
-                pearl.caption = Some(out);
-            }
-            frame[(top * width * 4) as usize..].copy_from_slice(pearl.caption.as_ref()?.data());
+        if let Some(panel) = &pearl.panel {
+            frame[(top * width * 4) as usize..].copy_from_slice(panel.data());
         }
         Some(Frame { rect, data: frame })
-    }
-}
-
-const FONT: f32 = 13.;
-const WIDTH: f32 = 318.;
-
-fn wrap(font: &Font, text: &str) -> Vec<String> {
-    let measure = |s: &str| font.extents(s, FONT).x_advance;
-    let total = measure(text);
-    if total <= WIDTH {
-        return vec![text.to_owned()];
-    }
-
-    // Aim for balanced lines. Prefer a word boundary, falling back to a
-    // character boundary for long unbroken words such as a file name.
-    let mut split = 0;
-    let mut best = f32::INFINITY;
-    let mut width = 0.;
-    let mut limit = text.len();
-    for (i, c) in text.char_indices() {
-        let distance = (width - total / 2.).abs();
-        if c == ' ' && distance < best {
-            split = i;
-            best = distance;
-        }
-        width += measure(c.encode_utf8(&mut [0; 4]));
-        if width > WIDTH {
-            limit = i;
-            break;
-        }
-    }
-    if split == 0 || (measure(text[split..].trim_start()) > WIDTH && total <= WIDTH * 2.) {
-        split = limit;
-    }
-    let mut second = text[split..].trim_start().to_owned();
-    if measure(&second) > WIDTH {
-        let limit = WIDTH - measure("…");
-        let mut width = 0.;
-        let end = second
-            .char_indices()
-            .find_map(|(i, c)| {
-                width += measure(c.encode_utf8(&mut [0; 4]));
-                (width > limit).then_some(i)
-            })
-            .unwrap_or(second.len());
-        second.truncate(end);
-        second.push('…');
-    }
-    vec![text[..split].to_owned(), second]
-}
-
-fn caption(out: &mut Pixmap, font: &Font, scale: f32, text: &str) {
-    let center = SIZE.0 as f32 * 0.5;
-    let lines = wrap(font, text);
-    let width = lines
-        .iter()
-        .map(|line| font.extents(line, FONT).x_advance)
-        .fold(0., f32::max)
-        + 30.;
-    let transform = Transform::from_scale(scale, scale);
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(8, 26, 43, 242);
-    let height = 17. * lines.len() as f32 + 18.;
-    if let Some(path) = rounded(
-        (center - width / 2.) as f64,
-        0.,
-        width as f64,
-        height as f64,
-        12.,
-    ) {
-        out.fill_path(&path, &paint, FillRule::Winding, transform, None);
-    }
-    paint.set_color_rgba8(242, 252, 255, 255);
-    for (i, line) in lines.iter().enumerate() {
-        let x = center - font.extents(line, FONT).x_advance / 2.;
-        if let Some(path) = font.path(line, FONT, x, 22. + 17. * i as f32) {
-            out.fill_path(&path, &paint, FillRule::Winding, transform, None);
-        }
     }
 }
 
@@ -450,6 +387,7 @@ mod tests {
             state,
             level: Some(level),
             label: Some(label.to_owned()),
+            card: None,
         }
     }
 
@@ -463,6 +401,7 @@ mod tests {
         let data = br#"ning","level":0.7}
 {"state":"transcribing"}
 {"state":"thinking"}
+{"state":"working","card":{"title":"Tests","rows":[["Passed","12"]]}}
 {"state":"speaking"}
 {"state":"attention"}
 {"state":"error"}
@@ -477,6 +416,7 @@ mod tests {
             [
                 Phase::Listening,
                 Phase::Thinking,
+                Phase::Working,
                 Phase::Speaking,
                 Phase::Attention,
                 Phase::Error,
@@ -484,6 +424,7 @@ mod tests {
                 Phase::Hidden,
             ]
         );
+        assert_eq!(messages[2].card.as_ref().unwrap().rows[0].1, "12");
     }
 
     #[test]
@@ -511,14 +452,14 @@ mod tests {
     fn reduced_motion_skips_level_redraws_and_survives_hide_show() {
         let mut r = Renderer::new();
         let mut p = Pearl::preview(cue(Phase::Speaking, 0., "Reply"), 2., true);
-        let size = (360, 154);
+        let size = (440, 640);
         let before = r.render_dive(&mut p, size).unwrap().data.to_vec();
         assert!(!p.apply(cue(Phase::Speaking, 1., "Reply")));
         p.step(0.1);
         assert!(!p.animates());
         assert_eq!(&before, r.render_dive(&mut p, size).unwrap().data);
         assert!(p.apply(cue(Phase::Hidden, 1., "Ignore")));
-        assert!(p.caption.is_none() && p.label.is_empty());
+        assert!(p.panel.is_none() && p.label.is_empty());
         assert!(r.render_dive(&mut p, size).is_none());
         assert!(p.apply(cue(Phase::Idle, 0., "")));
         assert!(!p.animates());
@@ -526,24 +467,29 @@ mod tests {
     }
 
     #[test]
-    fn caption_wraps_words_and_ellipsizes_long_unicode() {
-        let font = Font::embedded();
-        let phrase = "All 12 tests passed. I’m still waiting for the transcript.";
-        let lines = wrap(&font, phrase);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines.join(" "), phrase);
-        let lines = wrap(&font, &"é".repeat(200));
-        assert!(lines[1].ends_with('…'));
-        assert!(lines
-            .iter()
-            .all(|l| font.extents(l, FONT).x_advance <= WIDTH));
+    fn the_frame_grows_with_a_card_and_shrinks_back() {
+        let mut r = Renderer::new();
+        let mut p = Pearl::preview(cue(Phase::Done, 0., "All done."), 1., true);
+        let size = (880, 1280);
+        let caption = r.render_dive(&mut p, size).unwrap().rect.height();
+        let mut with = cue(Phase::Done, 0., "All done.");
+        with.card = Some(Card {
+            title: "Tests".into(),
+            rows: vec![("Passed".into(), "12".into()); 60],
+            ..Default::default()
+        });
+        assert!(p.apply(with));
+        let card = r.render_dive(&mut p, size).unwrap().rect.height();
+        assert!(caption > 192 && card > caption && card <= size.1);
+        assert!(p.apply(cue(Phase::Idle, 0., "")));
+        assert_eq!(r.render_dive(&mut p, size).unwrap().rect.height(), 192);
     }
 
     #[test]
     fn fractional_scales_keep_the_pearl_centered_and_premultiplied() {
         let mut r = Renderer::new();
         let mut p = Pearl::preview(cue(Phase::Listening, 1., ""), 0.6, false);
-        for size in [(360, 154), (450, 193), (540, 231), (720, 308)] {
+        for size in [(440, 640), (550, 800), (660, 960), (880, 1280)] {
             let frame = r.render_dive(&mut p, size).unwrap();
             assert_eq!(frame.rect.left() + frame.rect.right(), size.0 as i32);
             assert!(frame.rect.width() < size.0 / 3 && frame.rect.height() < size.1);

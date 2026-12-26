@@ -18,6 +18,8 @@ Run Delulu or delulud daemon under the same user for live operations.
 
   --windows              share live window metadata, including titles
   --capture              additionally share selected window images (requires --windows)
+  --navigate             switch windows, launch apps and open T3 threads, web
+                         addresses, files and folders on a Niri desktop
   --tasks                read all Assistant tasks and results
   --submit               submit drafts, editor handoffs and action items, read and
                          cancel this MCP process's own tasks

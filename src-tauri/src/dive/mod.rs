@@ -1,11 +1,12 @@
 //! An in-memory conversation. The webview never handles an OAuth credential,
 //! a raw RPC, an executable, or a microphone stream.
+mod continuous;
 mod local;
 mod media;
 mod threads;
 
 use crate::assistant;
-use delulu_dive::{Client, Result, Run};
+use delulu_dive::{Card, Choice, Client, Provider, Result, Run};
 pub(crate) use media::{meter, preempt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,22 +24,31 @@ pub(crate) enum Request {
     Start,
     End,
     Listen,
+    Continuous,
+    Configure { profile: Profile },
     Finish,
     Cancel,
-    Silence,
     Check,
-    Options { speak: bool, captions: bool },
+    Options { captions: bool },
     Connect { url: String },
     Disconnect,
     Forget,
-    Send { target: Target, text: String },
+    Send { local: bool, text: String },
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Target {
-    Local,
-    Main,
-    Companion,
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Profile {
+    conversation: Choice,
+    action: Choice,
+    automatic: bool,
+    pause_ms: u32,
+}
+
+#[derive(Clone, Serialize)]
+struct Message {
+    user: bool,
+    text: String,
+    card: Option<Card>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -48,13 +58,14 @@ pub(crate) struct Snapshot {
     phase: &'static str,
     overlay: bool,
     level: f32,
-    speak: bool,
     captions: bool,
     transcript: String,
     asked: String,
     reply: String,
-    companion_reply: String,
-    main_reply: String,
+    messages: Vec<Message>,
+    continuous: bool,
+    profile: Option<Profile>,
+    providers: Vec<Provider>,
     card: Option<local::Card>,
     error: String,
     busy: bool,
@@ -73,9 +84,11 @@ struct State {
     view: Snapshot,
     epoch: u64,
     voice_id: u64,
+    hearing: bool,
+    lanes: [std::collections::VecDeque<threads::Turn>; 2],
+    work_id: u64,
     listening: bool,
     transcribing: bool,
-    speech: Option<AbortHandle>,
     overlay: Option<AbortHandle>,
     auth: Option<AbortHandle>,
     t3: Option<Arc<Client>>,
@@ -94,23 +107,25 @@ impl State {
         let v = &self.view;
         if !v.active {
             "off"
-        } else if self.listening {
+        } else if self.listening || self.hearing {
             "listening"
         } else if self.transcribing {
             "thinking"
-        } else if self.speech.is_some() {
-            "speaking"
         } else if !v.error.is_empty() {
             "error"
         } else if self.approvals.contains(&true) || !v.transcript.is_empty() {
             "attention"
         } else if self
             .last_answer
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
         {
             "done"
-        } else if v.busy || v.companion_busy || self.local.is_some() {
+        } else if v.companion_busy {
             "thinking"
+        } else if v.busy || self.local.is_some() {
+            "working"
+        } else if v.continuous {
+            "listening"
         } else {
             "idle"
         }
@@ -123,14 +138,10 @@ impl State {
             ..self.view.clone()
         }
     }
-    fn silence(&mut self) {
-        if let Some(task) = self.speech.take() {
-            task.abort()
-        }
-    }
     fn clear_audio(&mut self) -> Option<u64> {
-        self.silence();
         let recording = self.listening || self.transcribing;
+        self.view.continuous = false;
+        self.hearing = false;
         self.listening = false;
         self.transcribing = false;
         self.view.level = 0.;
@@ -144,6 +155,7 @@ impl State {
         if let Some(task) = self.auth.take() {
             task.abort()
         }
+        self.lanes = Default::default();
         self.local = None;
         self.approvals = [false; 2];
         self.caption.clear();
@@ -156,9 +168,10 @@ impl State {
             } else {
                 String::new()
             },
+            profile: v.profile.take(),
+            providers: std::mem::take(&mut v.providers),
             main: v.main.take(),
             companion: v.companion.take(),
-            speak: v.speak,
             captions: v.captions,
             ..Default::default()
         };
@@ -179,6 +192,11 @@ impl Dive {
         f(&mut s);
         true
     }
+}
+pub(crate) fn desktop_listening(app: &AppHandle) -> bool {
+    let d = session(app);
+    let s = d.lock();
+    s.view.continuous && s.view.overlay
 }
 fn session(app: &AppHandle) -> Dive {
     app.state::<Dive>().inner().clone()
@@ -263,19 +281,17 @@ async fn start(app: &AppHandle, d: &Dive) -> Result<()> {
 pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
     let d = session(&app);
     match request {
-        Request::Status => {}
-        Request::Start => start(&app, &d).await?,
-        Request::End => end(&app),
-        Request::Silence => d.lock().silence(),
-        Request::Cancel => preempt(&app),
-        Request::Options { speak, captions } => {
+        Request::Status => {
             let mut s = d.lock();
-            s.view.speak = speak;
-            s.view.captions = captions;
-            if !speak {
-                s.silence()
+            if s.view.endpoint.is_empty() {
+                s.view.endpoint = delulu_dive::discover().unwrap_or_default();
             }
         }
+        Request::Configure { profile } => threads::configure(&d, profile)?,
+        Request::Start => start(&app, &d).await?,
+        Request::End => end(&app),
+        Request::Cancel => preempt(&app),
+        Request::Options { captions } => d.lock().view.captions = captions,
         Request::Connect { url } => threads::connect(&d, url)?,
         Request::Forget => threads::detach(&d, false)?,
         Request::Disconnect => threads::detach(&d, true)?,
@@ -288,23 +304,19 @@ pub(crate) async fn dive(app: AppHandle, request: Request) -> Result<Snapshot> {
                 s.epoch
             };
             match op {
+                Request::Continuous => continuous::start(&app, &d, epoch)?,
                 Request::Listen => media::listen(&app, &d, epoch, false).await?,
                 Request::Finish => media::finish(&app, &d, epoch).await?,
                 Request::Check => local::send(&app, &d, epoch, "status", false).await?,
-                Request::Send { target, text } => {
+                Request::Send { local, text } => {
                     let text = text.trim();
                     if text.is_empty() || text.len() > 6000 {
                         return Err("Enter a request up to 6,000 bytes.".into());
                     }
-                    match target {
-                        Target::Local => local::send(&app, &d, epoch, text, true).await?,
-                        Target::Main | Target::Companion => threads::send(
-                            &app,
-                            &d,
-                            epoch,
-                            text,
-                            matches!(target, Target::Companion),
-                        )?,
+                    if local {
+                        local::send(&app, &d, epoch, text, true).await?;
+                    } else {
+                        threads::user(&app, &d, epoch, text, None)?;
                     }
                 }
                 _ => unreachable!(),
@@ -322,8 +334,9 @@ pub(crate) fn shortcut(app: &AppHandle, args: &[String]) -> bool {
         end(app);
         return true;
     }
+    let continuous = args.iter().any(|a| a == "--dive-live");
     let check = args.iter().any(|a| a == "--dive-check");
-    if !check && !args.iter().any(|a| a == "--dive") {
+    if !check && !continuous && !args.iter().any(|a| a == "--dive") {
         return false;
     }
     let app = app.clone();
@@ -334,6 +347,10 @@ pub(crate) fn shortcut(app: &AppHandle, args: &[String]) -> bool {
             start(&app, &d).await?;
             if check {
                 return local::send(&app, &d, epoch, "status", false).await;
+            }
+            if d.lock().view.continuous {
+                preempt(&app);
+                return Ok(());
             }
             if d.lock().listening {
                 return media::finish(&app, &d, epoch).await;
@@ -351,7 +368,11 @@ pub(crate) fn shortcut(app: &AppHandle, args: &[String]) -> bool {
                 }
                 sleep(Duration::from_millis(80)).await;
             }
-            media::listen(&app, &d, epoch, true).await
+            if continuous {
+                continuous::start(&app, &d, epoch)
+            } else {
+                media::listen(&app, &d, epoch, true).await
+            }
         }
         .await;
         if let Err(message) = result {

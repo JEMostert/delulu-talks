@@ -9,6 +9,8 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+pub mod conversation;
+
 pub const SAMPLE_RATE: u32 = 16_000;
 const MAX_SECONDS: usize = 300;
 const STOP_TAIL: Duration = Duration::from_millis(100);
@@ -165,7 +167,7 @@ fn capture(
     ready: mpsc::SyncSender<Result<(), AudioError>>,
     active: &AtomicBool,
 ) -> Result<Clip, AudioError> {
-    let (stream, input) = match open(requested) {
+    let (stream, input) = match open(requested, None) {
         Ok(v) => v,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -206,6 +208,9 @@ impl Input {
             .checked_mul(MAX_SECONDS)
             .filter(|&n| n > 0)
             .ok_or_else(|| stream_error("invalid input sample rate"))?;
+        Self::allocate(rate, limit)
+    }
+    fn allocate(rate: u32, limit: usize) -> Result<Self, AudioError> {
         let window = (rate as usize / 20).max(1);
         // Reserve address space for the five-minute limit without zeroing or
         // copying the entire recording on the hotkey path.
@@ -377,7 +382,10 @@ fn finish(samples: Vec<f32>, rate: u32) -> Result<Clip, AudioError> {
     Ok(Clip { samples, rms, peak })
 }
 
-fn open(requested: Option<&str>) -> Result<(cpal::Stream, Arc<Input>), AudioError> {
+fn open(
+    requested: Option<&str>,
+    live: Option<conversation::Sender>,
+) -> Result<(cpal::Stream, Arc<Input>), AudioError> {
     let host = host()?;
     let device = match requested {
         Some(wanted) => host
@@ -401,16 +409,20 @@ fn open(requested: Option<&str>) -> Result<(cpal::Stream, Arc<Input>), AudioErro
         sample_rate: rate,
         buffer_size: cpal::BufferSize::Fixed(size),
     };
-    let input = Arc::new(Input::new(rate)?);
+    let input = Arc::new(if live.is_some() {
+        Input::allocate(rate, 0)?
+    } else {
+        Input::new(rate)?
+    });
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => build::<f32>(&device, stream_config, &input),
-        cpal::SampleFormat::I16 => build::<i16>(&device, stream_config, &input),
-        cpal::SampleFormat::I32 => build::<i32>(&device, stream_config, &input),
-        cpal::SampleFormat::U16 => build::<u16>(&device, stream_config, &input),
-        cpal::SampleFormat::U8 => build::<u8>(&device, stream_config, &input),
-        cpal::SampleFormat::I8 => build::<i8>(&device, stream_config, &input),
-        cpal::SampleFormat::I24 => build::<cpal::I24>(&device, stream_config, &input),
-        cpal::SampleFormat::F64 => build::<f64>(&device, stream_config, &input),
+        cpal::SampleFormat::F32 => build::<f32>(&device, stream_config, &input, live),
+        cpal::SampleFormat::I16 => build::<i16>(&device, stream_config, &input, live),
+        cpal::SampleFormat::I32 => build::<i32>(&device, stream_config, &input, live),
+        cpal::SampleFormat::U16 => build::<u16>(&device, stream_config, &input, live),
+        cpal::SampleFormat::U8 => build::<u8>(&device, stream_config, &input, live),
+        cpal::SampleFormat::I8 => build::<i8>(&device, stream_config, &input, live),
+        cpal::SampleFormat::I24 => build::<cpal::I24>(&device, stream_config, &input, live),
+        cpal::SampleFormat::F64 => build::<f64>(&device, stream_config, &input, live),
         format => {
             return Err(AudioError::Stream(format!(
                 "unsupported sample format: {format}"
@@ -424,6 +436,7 @@ fn build<T: SizedSample + Send + 'static>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     input: &Arc<Input>,
+    live: Option<conversation::Sender>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     f32: FromSample<T>,
@@ -431,6 +444,15 @@ where
     let channels = usize::from(config.channels);
     let samples = input.clone();
     let errors = input.clone();
+    if let Some(tx) = live {
+        let mut sink = conversation::Sink::new(tx, samples);
+        return device.build_input_stream(
+            config,
+            move |data: &[T], _| sink.push(data, channels),
+            move |e| errors.error(e),
+            None,
+        );
+    }
     device.build_input_stream(
         config,
         move |data: &[T], _| samples.push(data, channels),

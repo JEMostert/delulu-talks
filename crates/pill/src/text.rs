@@ -33,6 +33,10 @@ impl Font {
         }
     }
 
+    pub fn has(&self, c: char) -> bool {
+        self.face.glyph_index(c).is_some()
+    }
+
     fn layout(&self, text: &str, size: f32) -> (Vec<(GlyphId, f32)>, f32) {
         let k = size / f32::from(self.face.units_per_em());
         let mut pen = 0.0;

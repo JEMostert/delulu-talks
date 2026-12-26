@@ -59,16 +59,23 @@ export function pearlTarget(mode: PearlMode, flash: Flash): PearlParams {
     case "dive-idle":
       return { ...calm, halo: [194, 216, 248], breathe: 0.018 };
     case "dive-listening":
-    case "dive-speaking":
       return {
         ...calm,
-        halo: mode === "dive-listening" ? [85, 234, 203] : [255, 164, 210],
+        halo: [85, 234, 203],
         voice: 1,
         glow: 0.62,
         breathe: 0.024,
         rings: 1,
         wobble: 0.018,
         sheen: 0.55,
+      };
+    case "dive-working":
+      return {
+        ...calm,
+        halo: [92, 178, 246],
+        glow: 0.51,
+        rings: 0.32,
+        breathe: 0.03,
       };
     case "dive-thinking":
       return {

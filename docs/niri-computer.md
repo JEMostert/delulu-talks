@@ -1,6 +1,12 @@
 # Computer on Niri
 
-Open **Computer** for a live list of windows. Select one and choose **Capture once** for a local preview. The selection alone captures no pixels. If an editor cannot take independent input, save the draft from Tasks. Dictation has its [own intentional insertion path](niri-dictation.md).
+Open **Settings → Advanced tools → Computer** for a live list of windows. Select one and choose **Capture once** for a local preview. The selection alone captures no pixels. If an editor cannot take independent input, save the draft from Tasks. Dictation has its [own intentional insertion path](niri-dictation.md).
+
+## Requested navigation
+
+Dive can ask its action model to switch to a window or open a T3 thread through the installed `delulud` CLI. `delulud desktop windows` lists titles and IDs. `desktop focus ID` and `desktop go NAME` change the foreground window and check Niri's focus. If needed, `go` requests an installed application through its desktop entry. `desktop apps NAME` lists matches. `desktop open TARGET` requests a website, existing file or folder through its desktop handler.
+
+`delulud desktop thread LINK` converts a T3 thread link to the registered desktop deep link. The action model uses T3's search and send tools for finding a thread and sending explicitly requested messages. The CLI reports the focused T3 window. A matching title helps verify the result but cannot prove the selected thread ID. No synthetic click, pointer motion or typing is involved. These foreground operations may change your focus. The separate `--navigate` MCP grant allows the same actions, including access to window titles.
 
 ## Local API and privacy
 

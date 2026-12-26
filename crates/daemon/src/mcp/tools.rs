@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 struct Grants {
     windows: bool,
     capture: bool,
+    navigate: bool,
     tasks: bool,
     submit: bool,
     control: bool,
@@ -32,6 +33,7 @@ impl Grants {
             match arg.as_str() {
                 "--windows" => grants.windows = true,
                 "--capture" => grants.capture = true,
+                "--navigate" => grants.navigate = true,
                 "--tasks" => grants.tasks = true,
                 "--submit" => grants.submit = true,
                 "--control" => grants.control = true,
@@ -145,6 +147,10 @@ impl Session {
         }
         if g.capture {
             add("delulu_capture", "Share one PNG with user consent. Use a token from the latest delulu_windows call. Each selection is single-use.", true, json!({"token":string}));
+        }
+        if g.navigate {
+            add("delulu_navigate", "Get around the user's Niri desktop when they ask for it. This changes what is on their screen. go: switch to a matching open window or launch that app. focus: switch to a window ID. thread: open a T3 Code thread link. open: open a web address, file or folder. apps: list installed apps that match target, or all with *. windows: list open windows, with * as target. Returns the window that got the focus. Sends no keys or clicks.", false,
+                json!({"action":{"type":"string","enum":["go","focus","thread","open","windows","apps"]},"target":string}));
         }
         if g.tasks || g.submit {
             add(
@@ -298,6 +304,14 @@ impl Session {
                 }
                 let png = frame.as_object_mut().unwrap().remove("png");
                 return Ok(result(frame, png));
+            }
+            "delulu_navigate" => {
+                let (action, target) = (&args["action"], args["target"].as_str().unwrap());
+                let mut request = vec![action.as_str().unwrap().to_owned()];
+                if action != "windows" && target != "*" {
+                    request.push(target.to_owned());
+                }
+                crate::desktop(&request)?
             }
             "delulu_tasks" => {
                 let mut snapshot = self.request(json!({"op":"list"}))?;

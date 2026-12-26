@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconButton, Segmented, Tag } from "../components/Controls";
+import { IconButton } from "../components/Controls";
 import { Icon, type IconName } from "../components/Icon";
-import {
-  byteLength,
-  checklist,
-  currentApproval,
-  localCommand,
-  maxBytes,
-  type Approval,
-} from "../dive";
-import type { DiveSnapshot, DiveTarget } from "../ipc";
+import { byteLength, checklist, localCommand, maxBytes } from "../dive";
+import type {
+  DiveSnapshot,
+  DiveProfile,
+  DiveProvider,
+  DiveChoice,
+  DiveCard,
+} from "../ipc";
 import { Pearl } from "../pearl/Pearl";
 import type { AppState } from "../state";
 
@@ -21,7 +20,7 @@ const titles: Record<DiveSnapshot["phase"], string> = {
   idle: "Ready",
   listening: "Listening",
   thinking: "Thinking",
-  speaking: "Speaking",
+  working: "Working",
   attention: "Your turn",
   done: "Done",
   error: "Needs attention",
@@ -29,25 +28,30 @@ const titles: Record<DiveSnapshot["phase"], string> = {
 const actions = {
   start: { icon: "power", label: "Start Dive" },
   listen: { icon: "mic", label: "Record" },
+  continuous: { icon: "mic", label: "Start listening" },
+  cancel: { icon: "close", label: "Stop listening" },
   finish: { icon: "check", label: "Finish & review" },
-  silence: { icon: "volume", label: "Stop speaking" },
 } as const satisfies Record<string, { icon: IconName; label: string }>;
 
 function Stage({ state, session }: SessionProps) {
   const { act, pending, offline } = state.dive;
-  const { active, phase, overlay, speak, captions } = session;
+  const { active, phase, overlay, captions } = session;
   const locked = Boolean(pending || state.stopping || offline);
-  const recording = phase === "listening";
+  const live = session.continuous;
+  const recording = phase === "listening" && !live;
+  const ready = !!session.profile && session.t3;
   const dictating =
     state.status?.phase === "recording" ||
     state.status?.phase === "transcribing";
   const action = !active
     ? "start"
-    : recording
-      ? "finish"
-      : phase === "speaking"
-        ? "silence"
-        : "listen";
+    : live
+      ? "cancel"
+      : recording
+        ? "finish"
+        : ready && overlay
+          ? "continuous"
+          : "listen";
   return (
     <section className="well dive-well" aria-label="Dive session">
       <div className="dive-depth" aria-hidden="true" />
@@ -65,23 +69,39 @@ function Stage({ state, session }: SessionProps) {
         <p>
           {!active
             ? "Start with your microphone off. You choose when to speak."
-            : recording
-              ? "Transcribe on this device, then review your words."
-              : dictating
-                ? "Dictation has the microphone."
-                : overlay
-                  ? "Pearl on desktop"
-                  : "Pearl in this window only"}
+            : live
+              ? "Mic on · Pause to send each thought. Listening continues with this window closed."
+              : recording
+                ? "Transcribe on this device, then review your words."
+                : dictating
+                  ? "Dictation has the microphone."
+                  : ready && overlay
+                    ? "After each pause, text goes to T3 and may trigger actions."
+                    : overlay
+                      ? "Pearl on desktop"
+                      : "Pearl in this window only"}
         </p>
         <div className="work-actions">
           <button
             className="button"
-            disabled={locked || (action === "listen" && dictating)}
+            disabled={
+              locked ||
+              ((action === "listen" || action === "continuous") && dictating)
+            }
             onClick={() => void act({ op: action })}
           >
             <Icon name={actions[action].icon} />
             {actions[action].label}
           </button>
+          {action === "continuous" && (
+            <button
+              className="button"
+              disabled={locked || dictating}
+              onClick={() => void act({ op: "listen" })}
+            >
+              Record once
+            </button>
+          )}
           {recording && (
             <button
               className="button"
@@ -94,27 +114,20 @@ function Stage({ state, session }: SessionProps) {
         </div>
       </div>
       <div className="dive-preferences">
-        {(["speak", "captions"] as const).map((field) => (
-          <label key={field}>
-            <Icon name={field === "speak" ? "volume" : "assistant"} size={17} />
-            {field === "speak" ? "Speak replies" : "Desktop captions"}
-            <input
-              className="switch"
-              type="checkbox"
-              role="switch"
-              disabled={locked || recording}
-              checked={session[field]}
-              onChange={(e) =>
-                void act({
-                  op: "options",
-                  speak,
-                  captions,
-                  [field]: e.target.checked,
-                })
-              }
-            />
-          </label>
-        ))}
+        <label>
+          <Icon name="assistant" size={17} />
+          Show replies under the pearl
+          <input
+            className="switch"
+            type="checkbox"
+            role="switch"
+            disabled={locked || recording}
+            checked={captions}
+            onChange={(e) =>
+              void act({ op: "options", captions: e.target.checked })
+            }
+          />
+        </label>
       </div>
     </section>
   );
@@ -151,116 +164,6 @@ function Modal({
   );
 }
 
-function Connection({
-  session,
-  state,
-  close,
-}: SessionProps & { close: () => void }) {
-  const { endpoint, t3, connecting, busy, companionBusy } = session;
-  const { act, pending, error } = state.dive;
-  const [url, setUrl] = useState(endpoint);
-  const locked = Boolean(pending || state.stopping || busy || companionBusy);
-  return (
-    <Modal title={t3 ? "T3 connection" : "Connect T3"} close={close}>
-      {t3 || connecting ? (
-        <>
-          <p role="status">
-            {t3
-              ? "Connected for this app session"
-              : "Approve Delulu in your browser to continue."}
-          </p>
-          {endpoint && <code>{endpoint}</code>}
-          {t3 && (
-            <>
-              <p>
-                Each destination uses its own non-project thread. You can resume
-                both after ending Dive. Detaching keeps their history in T3.
-              </p>
-              {(["main", "companion"] as const).map(
-                (key) =>
-                  session[key] && (
-                    <div className="dive-thread" key={key}>
-                      <b>{key === "main" ? "Main" : "Companion"}</b>
-                      <code>{session[key]}</code>
-                      <IconButton
-                        icon="copy"
-                        label={`Copy ${key} thread ID`}
-                        onClick={() => void state.copy(session[key]!)}
-                      />
-                    </div>
-                  ),
-              )}
-              {(busy || companionBusy) && (
-                <p>End Dive or wait for T3 to finish before disconnecting.</p>
-              )}
-            </>
-          )}
-          <div className="work-actions">
-            {(session.main || session.companion) && (
-              <button
-                className="button"
-                disabled={locked}
-                onClick={() => void act({ op: "forget" })}
-              >
-                Detach threads
-              </button>
-            )}
-            <button
-              className="button"
-              disabled={locked}
-              onClick={async () => {
-                const result = await act({ op: "disconnect" });
-                if (result && !result.t3 && !result.connecting) close();
-              }}
-            >
-              {connecting ? "Cancel connection" : "Disconnect"}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <p>
-            Copy your local MCP address from T3’s Sharing &amp; access settings
-            or run <code>t3 mcp url</code>. Use the address on this computer.
-          </p>
-          <label>
-            Local MCP address
-            <input
-              type="url"
-              spellCheck={false}
-              value={url}
-              placeholder="http://127.0.0.1:PORT/mcp"
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
-          <p>
-            Approve access in your browser. Credentials stay in memory until you
-            disconnect or quit Delulu. You review each message before sharing it
-            with T3 and its provider.
-          </p>
-          <div className="work-actions">
-            <button className="button" onClick={close}>
-              Stay local
-            </button>
-            <button
-              className="button primary"
-              disabled={!url.trim() || locked}
-              onClick={() => void act({ op: "connect", url: url.trim() })}
-            >
-              Open approval <Icon name="external" size={16} />
-            </button>
-          </div>
-        </>
-      )}
-      {error && (
-        <p className="work-error" role="alert">
-          {error}
-        </p>
-      )}
-    </Modal>
-  );
-}
-
 function Reply({
   label,
   text,
@@ -288,7 +191,7 @@ function Reply({
           className="dive-checklist"
           key={text}
           role="group"
-          aria-label="Companion checklist"
+          aria-label="Checklist"
         >
           {items.map((item, index) =>
             item.checked === undefined ? (
@@ -309,290 +212,431 @@ function Reply({
   );
 }
 
-function Activity({ session, state }: SessionProps) {
-  const {
-    active,
-    asked,
-    reply,
-    mainReply,
-    companionReply,
-    busy,
-    companionBusy,
-    card,
-    mainApproval,
-    companionApproval,
-  } = session;
-  const { act, pending, offline } = state.dive;
-  const result = useRef<HTMLElement>(null);
-  useEffect(() => {
-    result.current?.scrollIntoView({ block: "nearest" });
-  }, [card?.title, reply]);
+function ModelPicker({
+  label,
+  providers,
+  value,
+  onChange,
+}: {
+  label: string;
+  providers: DiveProvider[];
+  value: DiveChoice;
+  onChange: (choice: DiveChoice) => void;
+}) {
+  const key = (instance: string, model: string) =>
+    JSON.stringify([instance, model]);
+  const effort = providers
+    .find((p) => p.id === value.instance)
+    ?.models.find((m) => m.id === value.model)?.effort;
+  return (
+    <div className="dive-picker">
+      <label>
+        {label}
+        <select
+          value={value.model ? key(value.instance, value.model) : ""}
+          onChange={(event) => {
+            if (!event.target.value) return;
+            const [instance, model] = JSON.parse(event.target.value);
+            onChange({ instance, model, options: {} });
+          }}
+        >
+          <option value="" disabled>
+            Choose a model
+          </option>
+          {providers.map((p) => (
+            <optgroup key={p.id} label={p.name}>
+              {p.models.map((m) => (
+                <option key={m.id} value={key(p.id, m.id)}>
+                  {p.name} · {m.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      {effort && effort.values.length > 0 && (
+        <label>
+          Effort
+          <select
+            aria-label={label + " effort"}
+            value={value.options[effort.id] ?? ""}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                options: e.target.value ? { [effort.id]: e.target.value } : {},
+              })
+            }
+          >
+            <option value="">Default</option>
+            {effort.values.map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+function Choices({
+  session,
+  state,
+  close,
+}: SessionProps & { close: () => void }) {
+  const { act, pending } = state.dive;
+  const empty = { instance: "", model: "", options: {} };
+  const [profile, set] = useState<DiveProfile>(
+    session.profile ?? {
+      conversation: empty,
+      action: empty,
+      automatic: false,
+      pauseMs: 1200,
+    },
+  );
+  const locked = Boolean(
+    pending ||
+    session.continuous ||
+    session.companionBusy ||
+    session.busy ||
+    state.stopping,
+  );
   return (
     <>
-      <div className="dive-bar">
-        <h2>Activity</h2>
-        <button
-          className="button small"
-          onClick={() => void act({ op: "check" })}
-          disabled={
-            !active ||
-            Boolean(offline || pending || state.stopping) ||
-            session.phase === "listening"
-          }
-        >
-          <Icon name="tasks" size={16} />
-          Check tasks
-        </button>
+      <p>
+        Delulu sends text to your T3 providers. Conversation writes short
+        replies and cards. Actions uses tools and returns results here.
+      </p>
+      <ModelPicker
+        label="Conversation"
+        providers={session.providers}
+        value={profile.conversation}
+        onChange={(conversation) => set({ ...profile, conversation })}
+      />
+      <ModelPicker
+        label="Actions"
+        providers={session.providers}
+        value={profile.action}
+        onChange={(action) => set({ ...profile, action })}
+      />
+      <div className="dive-picker">
+        <label>
+          Act on requests
+          <select
+            value={profile.automatic ? "auto" : "ask"}
+            onChange={(e) =>
+              set({ ...profile, automatic: e.target.value === "auto" })
+            }
+          >
+            <option value="ask">With T3 approvals</option>
+            <option value="auto">Automatic</option>
+          </select>
+        </label>
+        <label>
+          Pause to send
+          <select
+            value={profile.pauseMs}
+            onChange={(e) =>
+              set({ ...profile, pauseMs: Number(e.target.value) })
+            }
+          >
+            {[800, 1200, 1800, 2500, 3000].map((t) => (
+              <option key={t} value={t}>
+                {t / 1000} s
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      {(mainApproval || companionApproval) && (
-        <p className="dive-approval" role="status">
-          {mainApproval && companionApproval
-            ? "Both threads need your approval."
-            : mainApproval
-              ? "T3 Main needs your approval."
-              : "Companion needs your approval."}{" "}
-          Open T3 to review.
+      {profile.automatic && (
+        <p className="dive-approval">
+          Automatic mode lets T3 run tools and change your computer without
+          asking each time. Nearby voices can trigger actions.
         </p>
       )}
-      <div className="dive-feed" role="log" aria-label="Latest activity">
-        {!asked &&
-          !reply &&
-          !mainReply &&
-          !companionReply &&
-          !card &&
-          !busy &&
-          !companionBusy && (
-            <div className="dive-intro">
-              <h3>
-                {active
-                  ? "What’s on your mind?"
-                  : "Talk or type to your pearl."}
-              </h3>
-              <p>
-                Save a draft, pull action items from notes or check your tasks
-                on this device.
-              </p>
-              <p>
-                {session.t3
-                  ? "Choose T3 Main for a job or ask Companion a question while it runs."
-                  : "Connect T3 for longer jobs and a separate chat while they run."}
-              </p>
-            </div>
-          )}
-        {asked && (
-          <div className="dive-entry">
-            <b>Your latest message</b>
-            <p>{asked}</p>
-          </div>
-        )}
-        {reply && <Reply state={state} label="Delulu" text={reply} />}
-        {card && (
-          <section className="dive-card" ref={result}>
-            <div className="dive-bar">
-              <h3>{card.title}</h3>
-              <button
-                className="button quiet small"
-                onClick={() => state.navigate("Tasks")}
-              >
-                Open Tasks <Icon name="chevron" size={14} />
-              </button>
-            </div>
-            <dl>
-              {card.rows.map(({ label, value }, i) => (
-                <div key={i}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        )}
-        {mainReply && <Reply state={state} label="T3 Main" text={mainReply} />}
-        {busy && !mainApproval && (
-          <p className="dive-wait">T3 Main is working.</p>
-        )}
-        {companionReply && (
-          <Reply
-            companion
-            state={state}
-            label="Companion"
-            text={companionReply}
-          />
-        )}
-        {companionBusy && !companionApproval && (
-          <p className="dive-wait">Companion is working.</p>
-        )}
+      <p>
+        {locked
+          ? "Stop listening and wait for Delulu to finish before changing settings."
+          : "Changing models or permissions starts a new conversation. T3 keeps previous chats."}
+      </p>
+      <div className="work-actions">
+        <button
+          className="button small"
+          disabled={locked}
+          onClick={async () => {
+            if (await act({ op: "disconnect" })) close();
+          }}
+        >
+          Disconnect
+        </button>
+        <button
+          className="button small primary"
+          disabled={
+            locked || !profile.conversation.model || !profile.action.model
+          }
+          onClick={async () => {
+            if (await act({ op: "configure", profile })) close();
+          }}
+        >
+          Save choices
+        </button>
       </div>
     </>
   );
 }
 
-function Composer({ state, session }: SessionProps) {
-  const { act, draft, setDraft, pending, error, offline } = state.dive;
-  const [target, setTarget] = useState<DiveTarget>("local");
-  const [approval, setApproval] = useState<Approval>();
-  const input = useRef<HTMLTextAreaElement>(null);
-  const locked =
-    !session.active ||
-    Boolean(pending || state.stopping || offline) ||
-    session.phase === "listening";
-  const local = target === "local";
-  const command = localCommand(draft);
-  const busy =
-    target === "main"
-      ? session.busy
-      : target === "companion" && session.companionBusy;
-  const text = draft.trim();
-  const over = byteLength(text) > maxBytes;
-  useEffect(() => {
-    if (!session.t3 || !session.active) setTarget("local");
-    if (approval && (!currentApproval(approval, session, draft) || locked))
-      setApproval(undefined);
-  }, [session, approval, draft, locked]);
-  function review() {
-    if (target === "local") {
-      if (command) void act({ op: "send", target, text: command.text });
-    } else {
-      setApproval({
-        target,
-        text,
-        thread: session[target],
-        endpoint: session.endpoint,
-      });
-    }
-  }
+function Connection({
+  session,
+  state,
+  close,
+}: SessionProps & { close: () => void }) {
+  const { act, pending, error } = state.dive;
+  const [url, setUrl] = useState(session.endpoint);
   return (
-    <section className="dive-composer" aria-label="Compose a request">
+    <Modal title={session.t3 ? "Dive models" : "Connect T3 Code"} close={close}>
+      {session.t3 ? (
+        <Choices session={session} state={state} close={close} />
+      ) : session.connecting ? (
+        <>
+          <p>
+            Approve Delulu in your browser, then return here to choose both
+            models.
+          </p>
+          <button
+            className="button"
+            onClick={() => void act({ op: "disconnect" })}
+          >
+            Cancel connection
+          </button>
+        </>
+      ) : (
+        <>
+          <p>
+            Allow Delulu to read and operate T3 Code on this computer. Your
+            approval stays in memory until you quit or disconnect. Connecting
+            turns on silent desktop replies.
+          </p>
+          <label>
+            Local MCP address
+            <input
+              type="url"
+              spellCheck={false}
+              value={url}
+              placeholder="http://127.0.0.1:PORT/mcp"
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </label>
+          <p>Find this address in T3’s Sharing &amp; access settings.</p>
+          <div className="work-actions">
+            <button
+              className="button primary"
+              disabled={!url.trim() || !!pending}
+              onClick={() => void act({ op: "connect", url: url.trim() })}
+            >
+              Open approval <Icon name="external" size={16} />
+            </button>
+          </div>
+        </>
+      )}
       {error && (
-        <p role="alert" className="work-error">
+        <p className="work-error" role="alert">
           {error}
         </p>
       )}
-      {session.t3 ? (
-        <Segmented<DiveTarget>
-          name="destination"
-          label="Send to"
-          disabled={locked}
-          value={target}
-          onChange={setTarget}
-          options={[
-            { value: "local", label: "Local" },
-            { value: "main", label: "T3 Main" },
-            { value: "companion", label: "Companion" },
-          ]}
-        />
-      ) : (
-        <b className="feature-label">
-          <Icon name="lock" size={16} />
-          On this device
-        </b>
+    </Modal>
+  );
+}
+
+function Artifact({ card }: { card: DiveCard }) {
+  const max = Math.max(1, ...card.bars.map((b) => b[1]));
+  return (
+    <section className="dive-card">
+      {card.title && <h3>{card.title}</h3>}
+      {card.text && <p>{card.text}</p>}
+      {card.items.length > 0 && (
+        <ul>
+          {card.items.map((item, i) => (
+            <li key={i}>{item}</li>
+          ))}
+        </ul>
       )}
-      <textarea
-        ref={input}
-        aria-label="Dive message"
-        aria-describedby="dive-help"
-        disabled={locked}
-        rows={3}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder={
-          !session.active
-            ? "Start Dive to write a message…"
-            : session.phase === "listening"
-              ? "Finish recording to review your words…"
+      <dl>
+        {card.rows.map(([label, value], i) => (
+          <div key={i}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {card.bars.map(([name, value], i) => (
+        <div className="dive-plot" key={i}>
+          <span>{name}</span>
+          <meter min={0} max={max} value={value} aria-label={name} />
+          <b>{value}</b>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Conversation({ session, state }: SessionProps) {
+  const { act, draft, setDraft, pending, error, offline } = state.dive;
+  const {
+    active,
+    profile,
+    t3,
+    continuous,
+    phase,
+    messages,
+    reply,
+    asked,
+    card,
+  } = session;
+  const feed = useRef<HTMLDivElement>(null);
+  const local = !t3 || !profile;
+  const text = draft.trim();
+  const command = localCommand(text);
+  const locked =
+    !active ||
+    Boolean(offline || pending || state.stopping) ||
+    (phase === "listening" && !continuous);
+  const over = byteLength(text) > maxBytes;
+  const disabled = locked || !text || over || (local && !command);
+  const send = () => {
+    if (!disabled)
+      void act({ op: "send", text: local ? command!.text : text, local });
+  };
+  useEffect(() => {
+    const el = feed.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length, messages.at(-1)?.text, reply]);
+  return (
+    <section className="glass-card dive-conversation">
+      <div className="dive-bar">
+        <h2>Conversation</h2>
+        {(session.main || session.companion) && (
+          <button
+            className="button small quiet"
+            disabled={
+              !!pending ||
+              continuous ||
+              session.busy ||
+              session.companionBusy ||
+              phase === "listening"
+            }
+            onClick={() => void act({ op: "forget" })}
+          >
+            New chat
+          </button>
+        )}
+      </div>
+      {(session.mainApproval || session.companionApproval) && (
+        <p className="dive-approval" role="status">
+          I need your approval in T3 Code to continue.
+        </p>
+      )}
+      <div className="dive-feed" role="log" ref={feed}>
+        {!messages.length && !reply && (
+          <div className="dive-intro">
+            <h3>
+              {local
+                ? t3
+                  ? "Choose your models"
+                  : "What can I help with?"
+                : "Where shall we start?"}
+            </h3>
+            <p>
+              {local
+                ? t3
+                  ? "Choose who handles conversation and actions in Dive models."
+                  : "Connect T3 to ask questions, open apps or find a thread. You can also save drafts and extract action items locally."
+                : "Try “Open my Niri computer thread in T3 Code.” Or ask a question while I work."}
+            </p>
+            {!local && (
+              <p>
+                Live listening sends speech after {profile.pauseMs / 1000}{" "}
+                seconds of quiet. Nearby voices may be picked up. Replies appear
+                silently on screen.
+              </p>
+            )}
+          </div>
+        )}
+        {messages.map((m, i) => (
+          <div className="dive-turn" key={i}>
+            <Reply
+              state={state}
+              companion={!m.user}
+              label={m.user ? "You" : "Delulu"}
+              text={m.text}
+            />
+            {m.card && <Artifact card={m.card} />}
+          </div>
+        ))}
+        {asked && <Reply state={state} label="You" text={asked} />}
+        {reply && <Reply state={state} label="Delulu" text={reply} />}
+        {card && (
+          <section className="dive-card">
+            <h3>{card.title}</h3>
+            <dl>
+              {card.rows.map((r, i) => (
+                <div key={i}>
+                  <dt>{r.label}</dt>
+                  <dd>{r.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+      </div>
+      <section className="dive-composer">
+        {error && (
+          <p role="alert" className="work-error">
+            {error}
+          </p>
+        )}
+        <textarea
+          aria-label="Dive message"
+          disabled={locked}
+          rows={2}
+          placeholder={
+            !active
+              ? "Start Dive to write a message…"
               : local
                 ? "Save draft Call Alex tomorrow…"
-                : target === "main"
-                  ? "Give T3 a job…"
-                  : "Ask a question while Main works…"
-        }
-      />
-      <p id="dive-help">
-        {over
-          ? "Shorten this message to 6,000 bytes or less."
-          : local
-            ? "Start with “save draft” or “action items”, or type “status”."
-            : busy
-              ? "This thread is working. Choose another destination or wait."
-              : target === "main"
-                ? "T3 Main can use tools. Review the message before sending."
-                : "A separate T3 thread receives your question, Main’s status and local task counts."}
-      </p>
-      <div className="work-actions">
-        {local &&
-          !command &&
-          ["Save draft", "Action items"].map((prefix) => (
-            <button
-              className="button quiet small"
-              key={prefix}
-              disabled={locked}
-              onClick={() => {
-                const content = /^(save draft|action items)$/i.test(text)
-                  ? ""
-                  : draft;
-                setDraft(prefix + " " + content);
-                input.current?.focus();
-              }}
-            >
-              <Icon name="plus" size={14} /> {prefix}
-            </button>
-          ))}
-        <button
-          className="button primary small"
-          disabled={
-            locked || !text || busy || over || (local ? !command : !session.t3)
+                : "Ask Delulu…"
           }
-          onClick={review}
-        >
-          {local ? (command?.label ?? "Run locally") : "Review"}{" "}
-          <Icon name={local ? "send" : "chevron"} size={16} />
-        </button>
-      </div>
-      {approval && currentApproval(approval, session, draft) && (
-        <Modal
-          title={
-            approval.target === "main"
-              ? "Send a job to T3 Main?"
-              : "Ask T3 Companion?"
-          }
-          close={() => setApproval(undefined)}
-        >
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="dive-bar">
           <p>
-            {approval.target === "main"
-              ? "T3 and its provider receive this text in your Main thread and can use tools to carry out the job."
-              : "This shares your question, Main’s status and local task counts with T3 and its provider in a separate supervised thread. Companion may still use tools."}
+            {over
+              ? "Shorten this message to 6,000 bytes."
+              : local
+                ? "Try “save draft” or “action items” followed by text."
+                : profile.automatic
+                  ? "T3 · Automatic actions"
+                  : "T3 · With approvals"}
           </p>
-          <p>
-            Handle any approval prompts in T3.{" "}
-            {approval.thread
-              ? "This continues your existing thread."
-              : "This creates a non-project thread."}
-          </p>
-          <blockquote>{approval.text}</blockquote>
-          <div className="work-actions">
-            <button className="button" onClick={() => setApproval(undefined)}>
-              Edit
-            </button>
-            <button
-              className="button primary"
-              disabled={locked}
-              onClick={() => {
-                setApproval(undefined);
-                void act({
-                  op: "send",
-                  target: approval.target,
-                  text: approval.text,
-                });
-              }}
-            >
-              <Icon name="send" size={16} />
-              {approval.target === "main"
-                ? "Send to T3 Main"
-                : "Send to T3 Companion"}
-            </button>
-          </div>
-        </Modal>
-      )}
+          <button
+            className="button primary small"
+            disabled={disabled}
+            onClick={send}
+          >
+            {local ? (command?.label ?? "Run locally") : "Send"}
+            <Icon name="send" size={16} />
+          </button>
+        </div>
+      </section>
     </section>
   );
 }
@@ -606,15 +650,14 @@ export function Dive({ state }: Props) {
         <h1>Dive</h1>
         {session && (
           <>
-            {session.t3 && <Tag tone="ok">T3 connected</Tag>}
             <button
               className="button small"
-              disabled={session.phase === "listening"}
+              disabled={session.phase === "listening" && !session.continuous}
               onClick={() => setConnection(true)}
             >
               <Icon name={session.t3 ? "settings" : "plus"} size={16} />
               {session.t3
-                ? "Manage T3"
+                ? "Dive models"
                 : session.connecting
                   ? "Awaiting approval"
                   : "Connect T3"}
@@ -623,10 +666,10 @@ export function Dive({ state }: Props) {
               <button
                 className="button small"
                 disabled={Boolean(pending || state.stopping)}
-                data-tip="End the session and interrupt its T3 threads"
                 onClick={() => void act({ op: "end" })}
               >
-                <span className="voice-stop" aria-hidden="true" /> End Dive
+                <span className="voice-stop" aria-hidden="true" />
+                End Dive
               </button>
             )}
           </>
@@ -634,11 +677,8 @@ export function Dive({ state }: Props) {
       </header>
       {session ? (
         <div className="dive-layout">
-          <Stage session={session} state={state} />
-          <section className="glass-card dive-conversation">
-            <Activity session={session} state={state} />
-            <Composer session={session} state={state} />
-          </section>
+          <Stage state={state} session={session} />
+          <Conversation state={state} session={session} />
           {connection && (
             <Connection
               state={state}

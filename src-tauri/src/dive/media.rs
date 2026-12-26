@@ -42,13 +42,12 @@ pub(super) async fn listen(app: &AppHandle, d: &Dive, epoch: u64, background: bo
             .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
     let id = {
         let mut s = d.lock();
-        if !s.live(epoch) || s.listening || s.transcribing {
+        if !s.live(epoch) || s.listening || s.transcribing || s.view.continuous {
             return Err("Wait for the current recording to finish.".into());
         }
         if !s.view.overlay && !visible {
             return Err("Open Dive to record. The desktop pearl is unavailable.".into());
         }
-        s.silence();
         s.voice_id += 1;
         s.listening = true;
         s.view.transcript.clear();
@@ -107,23 +106,45 @@ pub(super) async fn finish(app: &AppHandle, d: &Dive, epoch: u64) -> Result<()> 
 }
 
 fn cue(s: &State) -> String {
+    let show_reply = s
+        .last_answer
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+        && !s.listening
+        && !s.transcribing
+        && !s.approvals.contains(&true)
+        && s.view.error.is_empty();
     let label = if !s.view.captions {
         ""
+    } else if show_reply {
+        &s.caption
     } else {
         match s.phase() {
             "listening" => "Listening",
             "attention" if !s.view.transcript.is_empty() => "Review your words in Dive",
             "attention" => "Review the request in T3",
             "thinking" if s.transcribing => "Transcribing",
-            "thinking" => "Working",
-            "speaking" | "done" => &s.caption,
+            "thinking" => "Thinking",
+            "working" => "Working",
             "error" => "Check Dive for details",
             _ => "",
         }
     };
     let level = (s.view.level * 100.).round() / 100.;
-    let msg =
-        json!({"state":s.phase(),"level":level,"label":label.chars().take(96).collect::<String>()});
+    let label = if s.view.continuous {
+        if label.is_empty() || label == "Listening" {
+            "Mic on".to_string()
+        } else {
+            format!("Mic on · {label}")
+        }
+    } else {
+        label.to_owned()
+    };
+    let card = if s.view.captions && show_reply && s.view.reply.is_empty() {
+        s.view.messages.last().and_then(|m| m.card.as_ref())
+    } else {
+        None
+    };
+    let msg = json!({"state":s.phase(),"level":level,"label":label.chars().take(400).collect::<String>(),"card":card});
     format!("{msg}\n")
 }
 
@@ -156,7 +177,7 @@ async fn draw(d: &Dive, epoch: u64) -> Option<()> {
             if !s.live(epoch) {
                 return None;
             }
-            (cue(&s), s.listening)
+            (cue(&s), s.listening || s.hearing)
         };
         // The helper deliberately decays stale levels. Send sustained
         // vowels even when their rounded level hasn't changed.
@@ -185,7 +206,7 @@ pub(super) async fn overlay(app: AppHandle, epoch: u64) {
         }
         let lost = s.view.overlay;
         s.view.overlay = false;
-        if lost && s.listening {
+        if lost && (s.listening || s.view.continuous) {
             s.view.error = "The desktop pearl closed. Recording stopped.".into();
             s.clear_audio()
         } else {
@@ -195,51 +216,43 @@ pub(super) async fn overlay(app: AppHandle, epoch: u64) {
     cancel(&app, voice);
 }
 
-async fn play(text: &str) -> std::io::Result<bool> {
-    let mut child = Command::new(delulu_radio::voice::cli_path())
-        .arg("speak")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut input = child.stdin.take().expect("piped stdin");
-    input.write_all(text.as_bytes()).await?;
-    drop(input);
-    Ok(child.wait().await?.success())
+pub(super) fn answer(s: &mut State, text: &str) {
+    s.last_answer = Some(Instant::now());
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.caption = if line.chars().count() > 160 {
+        let start: String = line.chars().take(156).collect();
+        format!(
+            "{}…",
+            start
+                .rsplit_once(' ')
+                .map_or(start.as_str(), |(part, _)| part)
+        )
+    } else {
+        line
+    };
 }
 
-pub(super) fn answer(app: &AppHandle, d: &Dive, s: &mut State, text: &str) {
-    s.last_answer = Some(Instant::now());
-    s.caption = text
-        .split_whitespace()
-        .take(22)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !s.view.speak || s.listening || s.transcribing || !assistant::can_speak(app) {
-        return;
-    }
-    s.silence();
-    let epoch = s.epoch;
-    let d = d.clone();
-    let text = text.chars().take(500).collect::<String>();
-
-    let task = tokio::spawn(async move {
-        let id = tokio::task::id();
-        let success = matches!(
-            timeout(Duration::from_secs(90), play(&text)).await,
-            Ok(Ok(true))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_visual_replies_stay_visible_while_listening() {
+        let mut s = State::default();
+        s.view.active = true;
+        s.view.continuous = true;
+        s.view.captions = true;
+        s.hearing = true;
+        answer(&mut s, &"Hello 🌊 ".repeat(100));
+        let v: serde_json::Value = serde_json::from_str(&cue(&s)).unwrap();
+        let text = v["label"].as_str().unwrap();
+        assert!(
+            text.starts_with("Mic on · Hello") && text.ends_with('…') && text.chars().count() < 170
         );
-        d.update(epoch, |s| {
-            if s.speech.as_ref().is_some_and(|task| task.id() == id) {
-                s.speech = None;
-                if !success {
-                    s.view.error =
-                        "Could not speak the reply. Check your local voice model and audio output."
-                            .into()
-                }
-            }
-        });
-    });
-    s.speech = Some(task.abort_handle());
+        assert_eq!(v["state"], "listening");
+        s.view.captions = false;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&cue(&s)).unwrap()["label"],
+            "Mic on"
+        );
+    }
 }

@@ -1,9 +1,9 @@
-use crate::{t3, Client, Result};
+use crate::{t3, Client, Fault, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{redirect::Policy, Url};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -104,22 +104,43 @@ async fn wait_redirect(listener: TcpListener, state: &str, issuer: &str) -> Resu
     }
 }
 
-/// Interactive authorization code flow with PKCE. The caller opens the
-/// system browser only after validating both metadata documents.
-pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Client> {
-    let url = endpoint(input)?;
+fn http() -> Result<reqwest::Client> {
     // Tauri updater enables reqwest's rustls-no-provider feature for the
     // whole binary. Its client builder also needs a provider for HTTP only.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let http = reqwest::Client::builder()
+    reqwest::Client::builder()
         .no_proxy()
         .retry(reqwest::retry::never())
         .redirect(Policy::none())
         .timeout(Duration::from_secs(12))
         .build()
-        .map_err(|_| BAD_SERVER)?;
+        .map_err(|_| BAD_SERVER.into())
+}
+
+/// The address of the T3 server on this computer, from its own runtime file.
+pub fn discover() -> Option<String> {
+    let base = std::env::var_os("T3CODE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".t3")))?;
+    let bytes = std::fs::read(base.join("userdata/server-runtime.json")).ok()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    local_endpoint(&format!("{}/mcp", v["origin"].as_str()?)).ok()
+}
+
+/// Reopen an approved connection. Never opens a browser.
+pub async fn resume(input: &str, token: String) -> std::result::Result<Client, Fault> {
+    let url = endpoint(input).map_err(Fault::Declined)?;
+    let http = http().map_err(Fault::Declined)?;
+    Client::initialize(http, url, token).await
+}
+
+/// Interactive authorization code flow with PKCE. The caller opens the
+/// system browser only after validating both metadata documents.
+pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Client> {
+    let url = endpoint(input)?;
+    let http = http()?;
     let issuer = url.origin().ascii_serialization();
     let resource =
         t3::json_response(http.get(format!("{issuer}/.well-known/oauth-protected-resource/mcp")))
@@ -155,7 +176,7 @@ pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Resu
         listener.local_addr().map_err(|_| DENIED)?
     );
     let registration = t3::json_response(http.post(register).json(&json!({
-        "client_name":"Delulu Dive","redirect_uris":[redirect],"grant_types":["authorization_code"],
+        "client_name":"Delulu","redirect_uris":[redirect],"grant_types":["authorization_code"],
         "response_types":["code"],"token_endpoint_auth_method":"none"
     })))
     .await?;
@@ -204,7 +225,7 @@ pub async fn connect(input: &str, open: impl FnOnce(&str) -> Result<()>) -> Resu
             .body(body),
     )
     .await?;
-    Client::initialize(http, url, field(&credentials, "access_token")?.to_owned()).await
+    Ok(Client::initialize(http, url, field(&credentials, "access_token")?.to_owned()).await?)
 }
 
 #[cfg(test)]

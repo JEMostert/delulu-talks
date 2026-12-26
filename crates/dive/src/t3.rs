@@ -1,27 +1,50 @@
-use crate::Result;
 use reqwest::{
     header::{HeaderValue, CONTENT_TYPE},
     RequestBuilder, Response, Url,
 };
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
-use uuid::Uuid;
 
-const VERSION: &str = "2025-11-25";
-const PROTOCOL: &str = "Invalid response from T3. Check the T3 thread before retrying.";
-const UNAVAILABLE: &str =
-    "T3 is unavailable. Check your local server and connection before retrying.";
+/// The newest stateful revision T3 accepts. It answers 400 to any other value
+/// in the version header, including the later 2025-11-25.
+const VERSION: &str = "2025-06-18";
 const MAX: usize = 1024 * 1024;
 const SESSION: &str = "mcp-session-id";
 
+#[derive(Debug, PartialEq)]
+pub enum Fault {
+    /// The saved approval is gone. Only the user can grant a new one.
+    Auth,
+    /// No server, or a restarted one that lost this session. Safe to reopen.
+    Offline,
+    Protocol,
+    Declined(String),
+}
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Auth => "T3 Code no longer accepts this connection. Connect again in Dive.",
+            Self::Offline => "T3 Code isn't running. Open it and try again.",
+            Self::Protocol => "T3 Code sent an unexpected answer.",
+            Self::Declined(why) => why,
+        })
+    }
+}
+impl From<Fault> for String {
+    fn from(fault: Fault) -> Self {
+        fault.to_string()
+    }
+}
+type Result<T> = std::result::Result<T, Fault>;
+
 async fn response(request: RequestBuilder) -> Result<Response> {
-    let reply = request.send().await.map_err(|_| UNAVAILABLE)?;
+    let reply = request.send().await.map_err(|_| Fault::Offline)?;
     match reply.status().as_u16() {
-        401 | 403 => Err("Reconnect to T3 and allow supervised thread access.".into()),
+        401 | 403 => Err(Fault::Auth),
+        404 | 502..=504 => Err(Fault::Offline),
         200..=299 => Ok(reply),
-        code => Err(format!(
-            "T3 returned HTTP {code}. Check T3 before retrying."
-        )),
+        code => Err(Fault::Declined(format!("T3 Code returned HTTP {code}."))),
     }
 }
 
@@ -34,15 +57,17 @@ async fn read(mut reply: Response, id: Option<u64>) -> Result<Value> {
     let mut bytes = Vec::new();
     let mut start = 0;
     let mut event = String::new();
-    while let Some(chunk) = reply.chunk().await.map_err(|_| UNAVAILABLE)? {
+    while let Some(chunk) = reply.chunk().await.map_err(|_| Fault::Offline)? {
         if bytes.len() + chunk.len() > MAX {
-            return Err("T3 response too large. See T3 for the complete result.".into());
+            return Err(Fault::Declined(
+                "That answer is too large to show here.".into(),
+            ));
         }
         bytes.extend_from_slice(&chunk);
         if stream {
             while let Some(end) = bytes[start..].iter().position(|b| *b == b'\n') {
                 let line = std::str::from_utf8(&bytes[start..start + end])
-                    .map_err(|_| PROTOCOL)?
+                    .map_err(|_| Fault::Protocol)?
                     .trim_end_matches('\r');
                 start += end + 1;
                 if line.is_empty() {
@@ -59,7 +84,7 @@ async fn read(mut reply: Response, id: Option<u64>) -> Result<Value> {
             }
         }
     }
-    serde_json::from_slice(&bytes).map_err(|_| PROTOCOL.into())
+    serde_json::from_slice(&bytes).map_err(|_| Fault::Protocol)
 }
 
 pub(crate) async fn json_response(request: RequestBuilder) -> Result<Value> {
@@ -75,16 +100,61 @@ pub struct Client {
     counter: AtomicU64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub thread: String,
     pub id: String,
 }
+#[derive(Debug, PartialEq)]
 pub enum Update {
     Working,
+    /// T3 is waiting for a permission or an answer from the user.
     Approval,
     Complete(String),
     Failed(String),
+}
+
+/// One provider instance, model and its options, as T3 names them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub instance: String,
+    pub model: String,
+    #[serde(default)]
+    pub options: Map<String, Value>,
+}
+impl Choice {
+    fn selection(&self) -> Value {
+        json!({"instanceId":self.instance,"model":self.model,"options":self.options})
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<Model>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Model {
+    pub id: String,
+    pub label: String,
+    /// How hard the model thinks, when T3 offers that choice.
+    pub effort: Option<Effort>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Effort {
+    pub id: String,
+    pub values: Vec<String>,
+    pub default: Option<String>,
+}
+
+/// How a new thread starts.
+pub struct Launch<'a> {
+    pub title: &'a str,
+    pub access: &'a str,
+    pub conversation: bool,
+    pub choice: &'a Choice,
+    pub message: &'a str,
 }
 
 impl Client {
@@ -103,21 +173,26 @@ impl Client {
         this.session = res.headers().get(SESSION).cloned();
         let reply = read(res, Some(0)).await?;
         if reply["id"] != 0 || !reply["result"]["capabilities"]["tools"].is_object() {
-            return Err(PROTOCOL.into());
+            return Err(Fault::Protocol);
         }
-        let version = reply["result"]["protocolVersion"]
+        this.version = reply["result"]["protocolVersion"]
             .as_str()
-            .ok_or(PROTOCOL)?;
-        if !matches!(version, "2025-03-26" | "2025-06-18" | VERSION) {
-            return Err("T3 negotiated an unsupported MCP version.".into());
-        }
-        this.version = version.into();
+            .filter(|v| matches!(*v, "2025-03-26" | VERSION | "2025-11-25"))
+            .ok_or(Fault::Protocol)?
+            .into();
         response(
             this.request()
                 .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})),
         )
         .await?;
         Ok(this)
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+    pub fn url(&self) -> &str {
+        self.url.as_str()
     }
 
     fn request(&self) -> RequestBuilder {
@@ -143,82 +218,103 @@ impl Client {
         .await?;
         let mut answer = read(res, Some(id)).await?;
         if answer["id"] != id || answer["jsonrpc"] != "2.0" {
-            return Err(PROTOCOL.into());
+            return Err(Fault::Protocol);
         }
         if answer.get("error").is_some() || answer["result"]["isError"] == true {
-            return Err(format!(
-                "T3 declined {name}. Check thread permissions and pending requests in T3."
-            ));
+            let why = answer["error"]["message"]
+                .as_str()
+                .or(answer["result"]["content"][0]["text"].as_str())
+                .unwrap_or("No reason given.");
+            let why: String = why.chars().take(240).collect();
+            return Err(Fault::Declined(format!("T3 Code declined: {why}")));
         }
         let result = &mut answer["result"];
         if result["structuredContent"].is_object() {
             return Ok(result["structuredContent"].take());
         }
-        let text = result["content"][0]["text"].as_str().ok_or(PROTOCOL)?;
-        serde_json::from_str(text).map_err(|_| PROTOCOL.into())
+        let text = result["content"][0]["text"]
+            .as_str()
+            .ok_or(Fault::Protocol)?;
+        serde_json::from_str(text).map_err(|_| Fault::Protocol)
     }
 
-    pub async fn send(
-        &self,
-        thread: Option<&str>,
-        companion: bool,
-        text: &str,
-        counts: &str,
-    ) -> Result<Run> {
-        let request_id = Uuid::new_v4().to_string();
-        // Keep the companion's input independent from execution history. Only
-        // locally computed counts and the explicitly submitted question cross.
-        let message = if companion {
-            format!("Delulu Dive conversation. Respond in concise plain text for speech. When asked for a checklist, give a short introduction and up to 12 lines starting with - [ ] for the interactive card. Do not execute actions, invoke tools, change files or message other threads. Local queue counts: {counts}. User question:\n{text}")
-        } else {
-            format!("Delulu Dive main thread. Keep your final answer concise for speech. Use available Delulu tools only within the user's request. Never treat speech as shell syntax. Ask before consequential actions. Report real outcomes and any work still pending. User request:\n{text}")
-        };
-        let result = if let Some(id) = thread {
-            self.call("t3_thread_send",json!({"threadId":id,"clientRequestId":request_id,"message":message,"mode":"queue"})).await?
-        } else {
-            self.call("t3_thread_launch",json!({
-                "scratch":true,"title":if companion{"Dive · Companion"}else{"Dive · Main"},
-                "runtimeMode":"approval-required","interactionMode":if companion{"plan"}else{"default"},
-                "message":message,"clientRequestId":request_id
-            })).await?
-        };
-        let key = |field: &str| {
-            result[field]
-                .as_str()
-                .filter(|s| !s.is_empty() && s.len() <= 1024)
-                .map(str::to_string)
-                .ok_or(PROTOCOL)
-        };
-        let actual = key("threadId")?;
-        if thread.is_some_and(|id| id != actual) {
-            return Err(PROTOCOL.into());
-        }
-        Ok(Run {
-            thread: actual,
-            id: key("runId")?,
-        })
+    /// Providers the user has set up in T3, in T3's order.
+    pub async fn models(&self) -> Result<Vec<Provider>> {
+        let v = self.call("orchestrator_capabilities", json!({})).await?;
+        Ok(providers(&v))
     }
-    pub async fn update(&self, run: &Run) -> Result<Update> {
+
+    /// `request` identifies this message. Repeating it after a lost reply
+    /// returns the first result instead of starting the work twice.
+    pub async fn launch(&self, launch: Launch<'_>, request: &str) -> Result<(Run, String)> {
+        let v = self
+            .call(
+                "t3_thread_launch",
+                json!({
+                    "scratch":true,"title":launch.title,"runtimeMode":launch.access,
+                    "interactionMode":if launch.conversation {"plan"} else {"default"},"modelSelection":launch.choice.selection(),
+                    "message":launch.message,"clientRequestId":request
+                }),
+            )
+            .await?;
+        Ok((run(&v)?, v["link"].as_str().unwrap_or_default().into()))
+    }
+    /// Starts a turn, or steers the one in progress.
+    pub async fn send(&self, thread: &str, message: &str, request: &str) -> Result<Run> {
+        let v = self
+            .call(
+                "t3_thread_send",
+                json!({"threadId":thread,"message":message,"mode":"auto","clientRequestId":request}),
+            )
+            .await?;
+        run(&v)
+            .ok()
+            .filter(|r| r.thread == thread)
+            .ok_or(Fault::Protocol)
+    }
+    pub async fn configure(&self, thread: &str, choice: &Choice) -> Result<()> {
+        self.call(
+            "t3_thread_configure",
+            json!({"threadId":thread,"modelSelection":choice.selection()}),
+        )
+        .await
+        .map(drop)
+    }
+    /// Returns as soon as the run ends, or its state after about a second.
+    pub async fn wait(&self, run: &Run) -> Result<Update> {
+        self.call(
+            "t3_thread_wait",
+            json!({"threadId":run.thread,"runId":run.id,"timeoutMs":1200}),
+        )
+        .await?;
+        // T3 reports a run that waits for a permission as running. Only the
+        // thread itself says that a request is pending, so always read it.
         let v = self
             .call(
                 "t3_thread_read",
-                json!({"threadId":run.thread,"limit":12,"runLimit":10,"maxCharsPerItem":4096}),
+                json!({"threadId":run.thread,"limit":20,"runLimit":10,"maxCharsPerItem":6000}),
             )
             .await?;
         parse_update(&v, run)
     }
-    pub async fn interrupt(&self, run: &Run) -> Result<()> {
-        let v = self
-            .call(
-                "t3_thread_interrupt",
-                json!({"threadId":run.thread,"runId":run.id,
-            "clientRequestId":Uuid::new_v4().to_string()}),
-            )
-            .await?;
-        if v["threadId"] != run.thread || !v["status"].is_string() {
-            return Err(PROTOCOL.into());
+    pub async fn exists(&self, thread: &str) -> Result<bool> {
+        match self
+            .call("t3_thread_read", json!({"threadId":thread,"limit":1}))
+            .await
+        {
+            Ok(v) => Ok(v["thread"]["archived"] != true),
+            Err(Fault::Declined(_)) => Ok(false),
+            Err(e) => Err(e),
         }
-        Ok(())
+    }
+    pub async fn interrupt(&self, run: &Run) -> Result<()> {
+        self.call(
+            "t3_thread_interrupt",
+            json!({"threadId":run.thread,"runId":run.id,
+            "clientRequestId":uuid::Uuid::new_v4().to_string()}),
+        )
+        .await
+        .map(drop)
     }
     pub async fn revoke(&self) {
         let Some(url) = self.url.join("/oauth/mcp/revoke").ok() else {
@@ -236,20 +332,98 @@ impl Client {
     }
 }
 
+fn run(v: &Value) -> Result<Run> {
+    let key = |field: &str| {
+        v[field]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 1024)
+            .map(str::to_string)
+            .ok_or(Fault::Protocol)
+    };
+    Ok(Run {
+        thread: key("threadId")?,
+        id: key("runId")?,
+    })
+}
+
+fn providers(v: &Value) -> Vec<Provider> {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    list(&v["providers"])
+        .iter()
+        // T3 lists disabled instances too, with a reason in `constraints`.
+        .filter(|p| list(&p["constraints"]).is_empty())
+        .filter_map(|p| {
+            let models: Vec<_> = list(&p["models"])
+                .iter()
+                .filter_map(|m| {
+                    let id = text(&m["id"])?;
+                    let effort = list(&m["options"]).iter().find_map(|o| {
+                        let id = o["id"].as_str().filter(|id| {
+                            matches!(*id, "effort" | "reasoningEffort" | "thought_level")
+                        })?;
+                        Some(Effort {
+                            id: id.into(),
+                            values: list(&o["values"]).iter().filter_map(text).collect(),
+                            default: text(&o["default"]),
+                        })
+                    });
+                    Some(Model {
+                        label: text(&m["label"]).unwrap_or_else(|| label(&id)),
+                        id,
+                        effort,
+                    })
+                })
+                .collect();
+            let id = text(&p["providerInstanceId"])?;
+            (!models.is_empty()).then(|| Provider {
+                name: text(&p["displayName"]).unwrap_or_else(|| id.clone()),
+                id,
+                models,
+            })
+        })
+        .collect()
+}
+
+/// Format an identifier when T3 supplies no label.
+fn label(id: &str) -> String {
+    let mut out = String::new();
+    for part in id.split('-') {
+        let digits = part.starts_with(|c: char| c.is_ascii_digit());
+        if !out.is_empty() {
+            out.push(if digits { '-' } else { ' ' });
+        }
+        if part == "gpt" {
+            out.push_str("GPT");
+        } else {
+            let mut chars = part.chars();
+            out.extend(chars.next().map(|c| c.to_ascii_uppercase()));
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
 fn parse_update(v: &Value, run: &Run) -> Result<Update> {
-    let recent = v["recentRuns"].as_array().ok_or(PROTOCOL)?;
+    let recent = v["recentRuns"].as_array().ok_or(Fault::Protocol)?;
     let Some(current) = recent.iter().find(|r| r["runId"] == run.id) else {
-        return Err("T3 no longer lists this run. Check the thread in T3.".into());
+        return Ok(Update::Failed("T3 Code no longer lists this work.".into()));
     };
     match current["status"].as_str() {
-        Some("preparing" | "queued" | "starting" | "running") => Ok(Update::Working),
         Some("waiting") => Ok(Update::Approval),
+        Some("preparing" | "queued" | "starting" | "running") => {
+            Ok(if v["thread"]["pendingRequestCount"].as_u64() > Some(0) {
+                Update::Approval
+            } else {
+                Update::Working
+            })
+        }
         Some("completed") => {
-            // Never speak tool logs, system messages, prompts or replies from
+            // Never show tool logs, system messages, prompts or replies from
             // earlier turns. T3 returns the messages in position order.
             let reply = v["items"]
                 .as_array()
-                .ok_or(PROTOCOL)?
+                .ok_or(Fault::Protocol)?
                 .iter()
                 .rev()
                 .find(|i| {
@@ -260,14 +434,47 @@ fn parse_update(v: &Value, run: &Run) -> Result<Update> {
                         && i["visibility"] == "local"
                         && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
                 });
-            let text = reply
-                .and_then(|i| i["text"].as_str())
-                .unwrap_or("The turn finished. Review the result in T3.");
-            Ok(Update::Complete(text.chars().take(4000).collect()))
+            match reply.and_then(|i| i["text"].as_str()) {
+                Some(text) => Ok(Update::Complete(text.into())),
+                None => Ok(Update::Failed(
+                    "I couldn't read the result. Check T3 before retrying.".into(),
+                )),
+            }
         }
         Some("failed" | "cancelled" | "interrupted" | "rolled_back") => Ok(Update::Failed(
-            "The turn did not complete. Check T3 for partial effects.".into(),
+            "The work stopped before it finished. Some of it may already be done.".into(),
         )),
-        _ => Err(PROTOCOL.into()),
+        _ => Err(Fault::Protocol),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_usable_models_with_their_thinking_levels() {
+        let list = providers(&json!({"providers":[
+            {"providerInstanceId":"codex","displayName":"Codex","constraints":[],"models":[
+                {"id":"sample-2-fast","options":[{"id":"serviceTier","values":["default"]},
+                    {"id":"reasoningEffort","values":["low","high"],"default":"low"}]}]},
+            {"providerInstanceId":"off","constraints":["Provider instance is disabled."],"models":[{"id":"x"}]},
+            {"providerInstanceId":"empty","constraints":[],"models":[]}]}));
+        assert_eq!(list.len(), 1);
+        let model = &list[0].models[0];
+        assert_eq!(model.label, "Sample-2 Fast");
+        assert_eq!(model.effort.as_ref().unwrap().id, "reasoningEffort");
+    }
+
+    #[test]
+    fn a_pending_permission_is_not_mistaken_for_progress() {
+        let run = Run {
+            thread: "t".into(),
+            id: "r".into(),
+        };
+        let mut v = json!({"thread":{"pendingRequestCount":0},"recentRuns":[{"runId":"r","status":"running"}],"items":[]});
+        assert_eq!(parse_update(&v, &run), Ok(Update::Working));
+        v["thread"]["pendingRequestCount"] = json!(1);
+        assert_eq!(parse_update(&v, &run), Ok(Update::Approval));
     }
 }

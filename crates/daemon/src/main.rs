@@ -27,6 +27,8 @@ commands:
                               (use @stdin to keep sensitive input out of argv)
   mcp [grants]                serve MCP over stdio (status only by default;
                               see delulud mcp --help for opt-in tools)
+  desktop <action> [NAME]     get around a Niri desktop: go NAME, windows, focus ID,
+                              apps [NAME], thread LINK, open TARGET (prints JSON)
   stop-all                    emergency stop for all Assistant work
   state                       print the state snapshot as JSON
   toggle                      start or stop dictation
@@ -99,6 +101,18 @@ fn main() -> ExitCode {
     };
     if args.command == "mcp" {
         return mcp::serve(args.socket, &args.rest);
+    }
+    if args.command == "desktop" {
+        return match desktop(&args.rest) {
+            Ok(value) => {
+                println!("{value}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("delulud: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let socket = match args
         .socket
@@ -236,6 +250,34 @@ fn daemon(socket: PathBuf, args: &Args) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// One action the user asked for. Names can be passed as several words.
+#[cfg(target_os = "linux")]
+fn desktop(args: &[String]) -> Result<serde_json::Value, String> {
+    use delulu_computer::navigate as nav;
+    use serde_json::json;
+    let action = args.first().map_or("", String::as_str);
+    let rest = args.get(1..).unwrap_or_default().join(" ");
+    match (action, rest.trim()) {
+        ("windows", "") => Ok(json!({"windows":nav::windows()?})),
+        ("apps", "") => Ok(json!({"apps":nav::apps()})),
+        ("apps", name) => Ok(json!({"apps":nav::matching(name)})),
+        ("focus", id) => {
+            let id = id.parse().map_err(|_| "Pass a window ID from windows.")?;
+            Ok(json!({"switched":nav::focus(id)?}))
+        }
+        ("go", name) if !name.is_empty() => nav::go(name),
+        ("thread", link) if !link.is_empty() => nav::thread(link),
+        ("open", target) if !target.is_empty() => nav::open_target(target),
+        _ => Err(
+            "Expected go NAME, windows, focus ID, apps [NAME], thread LINK or open TARGET.".into(),
+        ),
+    }
+}
+#[cfg(not(target_os = "linux"))]
+fn desktop(_: &[String]) -> Result<serde_json::Value, String> {
+    Err("Desktop navigation needs a Niri session.".into())
 }
 
 fn state(socket: &std::path::Path) -> Result<(), ClientError> {

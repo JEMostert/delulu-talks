@@ -145,7 +145,7 @@ pub(super) async fn send(
                 s.view.transcript.clear()
             }
             s.view.reply = answer.clone();
-            media::answer(app, d, s, &answer);
+            media::answer(s, &answer);
         });
         return Ok(());
     }
@@ -192,7 +192,7 @@ pub(super) async fn send(
                         s.local = None;
                         s.view.card = Some(card);
                         s.view.reply = answer.clone();
-                        media::answer(&app, &d, s, &answer);
+                        media::answer(s, &answer);
                     });
                 }
                 Err(message) => {

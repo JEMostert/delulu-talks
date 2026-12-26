@@ -1,4 +1,4 @@
-//! Assistant speech stays in memory until the user reviews and submits it.
+//! Manual recordings stay local for review. Live Dive has its own explicit start.
 //! It never enters dictation's cleanup, History, clipboard or insertion path.
 use crate::{
     client,
@@ -110,19 +110,6 @@ pub(crate) fn start(app: &tauri::AppHandle) {
             daemon.serve(listener, std::future::pending()).await;
             drop(instance);
         });
-    }
-}
-
-pub(crate) fn can_speak(app: &tauri::AppHandle) -> bool {
-    if app.state::<Arc<Voice>>().recorder.is_recording() {
-        return false;
-    }
-    if let Some(shell) = app.try_state::<Shell>() {
-        matches!(status_value(&shell).phase.as_str(), "idle" | "needsSetup")
-            && !shell.mic.load(Ordering::Acquire)
-            && !shell.recorder.is_recording()
-    } else {
-        client::cmd_get_status(app.clone()).phase == "idle"
     }
 }
 

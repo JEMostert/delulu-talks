@@ -47,6 +47,11 @@ pub fn render(args: &[String], reduce: bool) -> i32 {
         state,
         level: Some(level),
         label: (label != "-").then(|| label.clone()),
+        card: match args.get(6).map(|json| serde_json::from_str(json)) {
+            Some(Ok(card)) => Some(card),
+            Some(Err(_)) => return 2,
+            None => None,
+        },
     };
     let mut pearl = Pearl::preview(cue, time, reduce);
     image(&mut Renderer::new(), &mut pearl, scale, Path::new(out))
@@ -75,7 +80,8 @@ pub fn demo(args: &[String], reduce: bool) -> i32 {
         let state = match t {
             ..1.0 => Phase::Idle,
             ..3.5 => Phase::Listening,
-            ..5.0 => Phase::Thinking,
+            ..4.2 => Phase::Thinking,
+            ..5.4 => Phase::Working,
             ..7.0 => Phase::Speaking,
             _ => Phase::Done,
         };
@@ -83,6 +89,7 @@ pub fn demo(args: &[String], reduce: bool) -> i32 {
             state,
             level: Some(level),
             label: None,
+            card: None,
         });
         pearl.step(1. / fps);
         if image(&mut r, &mut pearl, 2., &out.join(format!("{i:04}.png"))) != 0 {

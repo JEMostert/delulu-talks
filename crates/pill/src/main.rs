@@ -93,14 +93,14 @@ usage: delulu-pill [--backend auto|layer-shell|x11] [--reduce-motion]
        delulu-pill --render STATE LEVEL LABEL OUT.png [SCALE]
        delulu-pill --demo DIR [FPS]
        delulu-pill --dive [--reduce-motion]
-       delulu-pill --dive --render STATE LEVEL LABEL OUT.png [SCALE] [TIME_SECONDS]
+       delulu-pill --dive --render STATE LEVEL LABEL OUT.png [SCALE] [TIME_SECONDS] [CARD_JSON]
        delulu-pill --dive --demo DIR [FPS]
        delulu-pill --list-globals
 
 Reads JSON lines on stdin, e.g. {\"state\":\"listening\",\"level\":0.5}.
 STATE is listening, transcribing, success or error; LABEL - for none.
-Dive states: idle, listening, thinking, speaking, attention, done, error, hidden.
-Dive uses layer-shell only. Labels are optional and shown below the pearl.
+Dive states: idle, listening, thinking, working, speaking, attention, done, error, hidden.
+Dive uses layer-shell only. A label and a card are optional and shown below the pearl.
 After the first Dive frame callback, stdout emits dive-ready once.
 ";
 
