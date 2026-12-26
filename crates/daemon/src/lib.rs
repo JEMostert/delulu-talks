@@ -7,6 +7,7 @@
 //! still lives in the desktop app; in `--demo` mode a fake engine drives the
 //! machine so the UI can run against the real protocol.
 
+pub mod assistant;
 pub mod client;
 pub mod demo;
 pub mod desktop;

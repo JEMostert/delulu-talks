@@ -21,6 +21,9 @@ try {
   const cli = join(temp, 'usr/bin/delulu');
   const env = { ...process.env, XDG_DATA_HOME: join(temp, 'empty-data') };
   const version = execFileSync(cli, ['--version'], { env, encoding: 'utf8' }).trim();
+  const daemon = join(temp, 'usr/bin/delulud');
+  if (execFileSync(daemon, ['--version'], { env, encoding: 'utf8' }).trim() !== version.replace('delulu ', 'delulud '))
+    throw new Error('Packaged daemon and CLI versions differ');
   const status = JSON.parse(execFileSync(cli, ['status'], { env, encoding: 'utf8' }));
   if (!version.startsWith('delulu ') || status.model !== false || status.ready !== false)
     throw new Error('Packaged CLI did not report a clean optional model state');

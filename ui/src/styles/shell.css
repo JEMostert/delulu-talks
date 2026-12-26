@@ -56,6 +56,8 @@
 }
 .rail-nav {
   display: grid;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .rail-nav ul {
   display: grid;

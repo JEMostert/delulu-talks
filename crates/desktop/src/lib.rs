@@ -9,6 +9,11 @@ pub const APP_ID: &str = "com.joran.delulu-talks";
 mod hotkey_types;
 mod insert_types;
 
+#[cfg(target_os = "linux")]
+mod capabilities;
+#[cfg(target_os = "linux")]
+pub(crate) mod virtual_keyboard;
+
 #[cfg_attr(target_os = "macos", path = "macos/hotkey.rs")]
 pub mod hotkey;
 #[cfg_attr(target_os = "macos", path = "macos/insert.rs")]

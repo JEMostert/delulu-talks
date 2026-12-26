@@ -3,7 +3,9 @@ import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 // The mock is only reachable in Vite development outside a Tauri window.
 const mock =
-  import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)
+  import.meta.env.DEV &&
+  typeof window !== "undefined" &&
+  !("__TAURI_INTERNALS__" in window)
     ? import("./mock")
     : null;
 const invoke: typeof tauriInvoke = async (command, args) =>
@@ -181,6 +183,109 @@ export const previewVoice = (id: number, sample: VoiceSample) =>
 export const stopVoicePreview = (id: number) =>
   invoke<void>("stop_voice_preview", { id });
 export const onVoiceHidden = (stop: () => void) => listen("voice-hidden", stop);
+export type TaskKind =
+  "draft" | "editor" | "actions" | "tests" | "transcribe" | "report";
+export type Task = {
+  truncated: boolean;
+  canSave: boolean;
+  canPause: boolean;
+  stopping: boolean;
+  id: string;
+  kind: TaskKind;
+  status:
+    | "queued"
+    | "running"
+    | "blocked"
+    | "paused"
+    | "cancelled"
+    | "failed"
+    | "done"
+    | "interrupted";
+  progress: number;
+  resource: string;
+  depends: string[];
+  detail: string;
+  result: string;
+  created: number;
+  title: string;
+};
+export type Workflow = { name: string; audio: string; project: string };
+export type Queue = {
+  stopGeneration: number;
+  submitted: string[];
+  workers: number;
+  capacity: number;
+  waiting: number;
+  tasks: Task[];
+  workflows: Workflow[];
+};
+export type Submission =
+  | {
+      op: "submit";
+      depends?: string[];
+      job:
+        | { kind: "draft" | "editor" | "actions"; text: string }
+        | { kind: "transcribe"; path: string };
+    }
+  | {
+      op: "submit";
+      depends?: string[];
+      job: { kind: "tests"; path: string };
+      trusted: true;
+    }
+  | {
+      op: "workflow";
+      audio: string;
+      project: string;
+      remember?: string;
+      trusted: true;
+    };
+export type TaskRequest =
+  | Submission
+  | { op: "list" | "stop_all" | "clear" }
+  | { op: "pause" | "resume" | "cancel" | "save"; id: string }
+  | { op: "workers"; count: number }
+  | { op: "forget"; name: string };
+export const assistant = (request: TaskRequest) =>
+  invoke<Queue>("assistant", { request });
+export const taskResult = (id: string) =>
+  invoke<Pick<Task, "result" | "detail">>("assistant", {
+    request: { op: "result", id },
+  });
+export const assistantVoice = (action: "start" | "stop" | "cancel") =>
+  invoke<string>("assistant_voice", { action });
+export type DesktopWindow = {
+  id: string;
+  token: string;
+  title: string | null;
+  app_id: string | null;
+  pid: number | null;
+  workspace_id: string | null;
+  focused: boolean;
+  width: number;
+  height: number;
+  protocol: "wayland" | "xwayland" | "unknown";
+};
+export type Desktop = {
+  stopGeneration: number;
+  connected: boolean;
+  version: string | null;
+  revision: number;
+  capture: boolean;
+  input: boolean;
+  reason: string;
+  windows: DesktopWindow[];
+};
+export const computer = (stopGeneration?: number) =>
+  invoke<Desktop>("assistant", { request: { op: "computer", stopGeneration } });
+export type Capture = {
+  token: string;
+  width: number;
+  height: number;
+  png: string;
+};
+export const captureWindow = (token: string) =>
+  invoke<Capture>("assistant", { request: { op: "capture", token } });
 export const listCleanupModels = () =>
   invoke<CleanupModel[]>("list_cleanup_models");
 export async function downloadCleanupModel(

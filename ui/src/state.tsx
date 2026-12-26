@@ -6,7 +6,15 @@ import { useCleanupModels } from "./useCleanupModels";
 import { gigabytes } from "./useMusicModels";
 import { useRadio } from "./useRadio";
 export type Page =
-  "Dictate" | "Vocabulary" | "Delulu FM" | "Voice" | "Models" | "Settings";
+  | "Dictate"
+  | "Assistant"
+  | "Tasks"
+  | "Computer"
+  | "Vocabulary"
+  | "Delulu FM"
+  | "Voice"
+  | "Models"
+  | "Settings";
 export const errorText = (error: unknown) => String(error);
 export function useAppState() {
   const [status, setStatus] = useState<ipc.Status>();
@@ -19,6 +27,7 @@ export function useAppState() {
   const [query, setQuery] = useState("");
   /** Opens a page with a fresh search. */
   const navigate = useCallback((next: Page) => {
+    if (next !== "Tasks") setReply(undefined);
     setPage(next);
     setQuery("");
   }, []);
@@ -27,6 +36,27 @@ export function useAppState() {
   const [progress, setProgress] = useState<ipc.ModelDownload>();
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
+  const [reply, setReply] = useState<{
+    ids: string[];
+    voice: string;
+    stopGeneration: number;
+  }>();
+  const [stopVersion, setStopVersion] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  async function stopAll() {
+    setStopping(true);
+    setReply(undefined);
+    // Drop local previews and stop observing even if the daemon is unreachable.
+    setStopVersion((v) => v + 1);
+    try {
+      await ipc.assistant({ op: "stop_all" });
+      setNotice("Stop requested for all tasks");
+    } catch (e) {
+      setNotice(`Could not stop tasks: ${errorText(e)}`);
+    } finally {
+      setStopping(false);
+    }
+  }
   const cleanupModels = useCleanupModels(
     page === "Models",
     cleanupStatus,
@@ -288,6 +318,11 @@ export function useAppState() {
     historyVersion,
     page,
     navigate,
+    stopAll,
+    stopping,
+    stopVersion,
+    reply,
+    setReply,
     query,
     setQuery,
     step,

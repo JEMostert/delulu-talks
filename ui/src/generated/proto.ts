@@ -373,6 +373,13 @@ dictation: boolean, };
 
 export type GetStateParams = Record<symbol, never>;
 
+/**
+ * The Assistant validates the tagged operation before scheduling any work.
+ */
+export type AssistantParams = { request: unknown, };
+
+export type AssistantReply = { response: unknown, };
+
 export type SubscribeParams = { topics: Array<Topic>, };
 
 export type UnsubscribeParams = { topics: Array<Topic>, };
@@ -384,6 +391,8 @@ export type UnsubscribeParams = { topics: Array<Topic>, };
 export type Subscribed = { topics: Array<Topic>, };
 
 export type ToggleParams = Record<symbol, never>;
+
+export type DictationKeyParams = { pressed: boolean, };
 
 export type CancelParams = Record<symbol, never>;
 
@@ -483,10 +492,12 @@ export type ServerMessage = ResultMessage | ErrorMessage | EventMessage;
 
 export type Methods = {
   "hello": { params: HelloParams; result: HelloResult };
+  "assistant.call": { params: AssistantParams; result: AssistantReply };
   "state.get": { params: GetStateParams; result: AppState };
   "subscribe": { params: SubscribeParams; result: Subscribed };
   "unsubscribe": { params: UnsubscribeParams; result: Subscribed };
   "dictation.toggle": { params: ToggleParams; result: DictationReply };
+  "dictation.key": { params: DictationKeyParams; result: Acknowledged };
   "dictation.cancel": { params: CancelParams; result: DictationReply };
   "history.list": { params: HistoryListParams; result: HistoryPage };
   "history.delete": { params: HistoryDeleteParams; result: Acknowledged };

@@ -1,4 +1,4 @@
-//! Layer-shell backend (KDE Plasma, wlroots): an overlay-layer surface with no
+//! Layer-shell backend (Niri, KDE Plasma, wlroots): an overlay-layer surface with no
 //! keyboard interactivity and an empty input region, anchored bottom centre of
 //! the output the compositor picks (output None: KWin uses its active output).
 //!
@@ -293,9 +293,11 @@ impl Wl {
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_exclusive_zone(0);
         // Click-through: an empty input region.
-        if let Ok(region) = Region::new(&self.compositor) {
-            layer.set_input_region(Some(region.wl_region()));
-        }
+        let Ok(region) = Region::new(&self.compositor) else {
+            eprintln!("pill: no empty input region, leaving the overlay hidden");
+            return;
+        };
+        layer.set_input_region(Some(region.wl_region()));
         layer.commit();
         trace("map_request", "");
         self.shown = Some(Shown {

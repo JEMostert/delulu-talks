@@ -11,6 +11,23 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+fn binding(trigger: Option<String>, error: Option<String>) -> HotkeyStatus {
+    let trigger = trigger.filter(|t| !t.trim().is_empty());
+    let error = if trigger.is_none() && crate::capabilities::niri_session() {
+        let detail = error
+            .as_deref()
+            .unwrap_or("No shortcut assigned by the portal.");
+        Some(format!("{detail} On Niri you can also bind delulu-talks --toggle, or use delulud press and release with a running dictation daemon."))
+    } else {
+        error
+    };
+    HotkeyStatus {
+        bound: trigger.is_some(),
+        trigger,
+        error,
+    }
+}
+
 pub struct Hotkey {
     status: Arc<Mutex<HotkeyStatus>>,
     session: Box<dyn PortalSession>,
@@ -45,11 +62,7 @@ impl Hotkey {
         match result {
             Ok((hotkey, status)) => (Some(hotkey), status),
             Err(error) => {
-                let status = HotkeyStatus {
-                    bound: false,
-                    trigger: None,
-                    error: Some(error),
-                };
+                let status = binding(None, Some(error));
                 on_status(status.clone());
                 (None, status)
             }
@@ -64,11 +77,7 @@ impl Hotkey {
     ) -> Result<(Self, HotkeyStatus), String> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (session, trigger) = portal.open(&portal_trigger(preferred), tx).await?;
-        let initial = HotkeyStatus {
-            bound: trigger.is_some(),
-            trigger,
-            error: None,
-        };
+        let initial = binding(trigger, None);
         let status = Arc::new(Mutex::new(initial.clone()));
         let shared = Arc::clone(&status);
         let task = tokio::spawn(async move {
@@ -81,11 +90,7 @@ impl Hotkey {
                         let _ = events.send(KeyEvent::Released);
                     }
                     PortalEvent::Changed(trigger) => {
-                        let next = HotkeyStatus {
-                            bound: trigger.is_some(),
-                            trigger,
-                            error: None,
-                        };
+                        let next = binding(trigger, None);
                         let changed = {
                             let mut current = shared.lock().unwrap_or_else(|e| e.into_inner());
                             if current.bound == next.bound
@@ -103,11 +108,7 @@ impl Hotkey {
                         }
                     }
                     PortalEvent::Error(error) => {
-                        let next = HotkeyStatus {
-                            bound: false,
-                            trigger: None,
-                            error: Some(error),
-                        };
+                        let next = binding(None, Some(error));
                         *shared.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
                         on_status(next);
                     }
@@ -248,6 +249,11 @@ mod portal_tests {
             hotkey.status().trigger.as_deref(),
             Some("Portal description")
         );
+        sender
+            .send(PortalEvent::Changed(Some("  ".into())))
+            .unwrap();
+        let revoked = status_rx.recv().await.unwrap();
+        assert!(!revoked.bound && revoked.trigger.is_none());
         hotkey.configure().await.unwrap();
         hotkey.close().await;
     }

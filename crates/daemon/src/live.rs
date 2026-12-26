@@ -19,7 +19,7 @@ use crate::{now_ms, wire};
 use delulu_core::dictation::{Config, Effect, Input, JobId, Outcome, Phase};
 use delulu_core::gesture::KeyEvent;
 use delulu_desktop::hotkey::HotkeyStatus;
-use delulu_desktop::insert::InsertStatus;
+use delulu_desktop::insert::{InsertStatus, PasteTarget};
 use delulu_dictation::cleanup::Cleaned;
 use delulu_dictation::context::{Context, EXPIRE};
 use delulu_dictation::stop::{self, InsertResult, Recorded, StopOutcome, StopPorts, StopRequest};
@@ -73,7 +73,16 @@ pub trait Platform: Send + Sync + 'static {
         raw: String,
         vocabulary: Vec<String>,
     ) -> BoxFuture<'_, Cleaned>;
-    fn deliver(&self, text: String, mode: InsertMode, held: bool) -> BoxFuture<'_, InsertResult>;
+    fn paste_target(&self) -> PasteTarget {
+        PasteTarget::default()
+    }
+    fn deliver(
+        &self,
+        text: String,
+        mode: InsertMode,
+        held: bool,
+        target: PasteTarget,
+    ) -> BoxFuture<'_, InsertResult>;
     /// The Delulu Talks app is running (its single-instance name is taken).
     /// It holds the shortcut itself unless it is connected as a client.
     fn app_running(&self) -> BoxFuture<'_, bool>;
@@ -153,6 +162,7 @@ impl Reporter {
 struct Job {
     id: JobId,
     pill: bool,
+    target: PasteTarget,
     started: Option<Instant>,
     was_held: bool,
     /// Read once, after the recording stopped, as the app does.
@@ -483,6 +493,24 @@ impl Live {
                 .read(|s| s.dictation.phase == DictationPhase::Idle)
         };
         match request {
+            Request::DictationKey(key) => {
+                if key.pressed
+                    && !self.daemon.read(|state| {
+                        state.dictation.available || state.dictation.phase != DictationPhase::Idle
+                    })
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::NotAvailable,
+                        "Dictation is not ready",
+                    ));
+                }
+                self.key(if key.pressed {
+                    KeyEvent::Pressed
+                } else {
+                    KeyEvent::Released
+                });
+                to_value(Acknowledged {})
+            }
             Request::HistoryDelete(params) => {
                 self.store
                     .delete_history(&params.id)
@@ -506,7 +534,11 @@ impl Live {
                     _ => entry.text,
                 };
                 let mode = self.store.settings().insert;
-                match self.platform.deliver(text, mode, false).await {
+                match self
+                    .platform
+                    .deliver(text, mode, false, self.platform.paste_target())
+                    .await
+                {
                     InsertResult::Pasted => to_value(Delivery::Typed),
                     InsertResult::Copied { reason } => to_value(Delivery::Copied { reason }),
                     InsertResult::Failed { reason } => Err(failed(reason)),
@@ -705,6 +737,7 @@ impl Live {
         *self.job() = Job {
             id,
             pill: settings.overlay,
+            target: self.platform.paste_target(),
             ..Job::default()
         };
         self.daemon.with_machine(|m| {
@@ -1057,11 +1090,19 @@ impl StopPorts for JobPorts<'_> {
                 reason: CANCELLED.into(),
             };
         }
+        let Some(target) = self
+            .live
+            .with_job(self.id, |job| std::mem::take(&mut job.target))
+        else {
+            return InsertResult::Failed {
+                reason: CANCELLED.into(),
+            };
+        };
         self.delivering
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.live
             .platform
-            .deliver(text.to_owned(), mode, held)
+            .deliver(text.to_owned(), mode, held, target)
             .await
     }
     fn last_release(&self) -> Option<Instant> {

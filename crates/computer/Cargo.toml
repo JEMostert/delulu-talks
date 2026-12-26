@@ -1,0 +1,23 @@
+[package]
+name = "delulu-computer"
+description = "Read-only Niri observation and explicitly selected window previews for Delulu"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+base64 = "0.22"
+png = "0.18"
+rustix = { version = "1", features = ["event", "fs", "net", "process"] }
+serde_json.workspace = true
+uuid.workspace = true
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-server = "0.31"

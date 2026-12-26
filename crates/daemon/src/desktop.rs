@@ -5,7 +5,7 @@ use crate::live::{BoxFuture, Platform, Reporter};
 use crate::wire;
 use delulu_core::gesture::KeyEvent;
 use delulu_desktop::hotkey::{Hotkey, HotkeyStatus, DEFAULT_TRIGGER};
-use delulu_desktop::insert::{InsertStatus, Inserter};
+use delulu_desktop::insert::{InsertStatus, Inserter, PasteTarget};
 use delulu_desktop::APP_ID;
 use delulu_dictation::cleanup::{Cleaned, Supervisor, Want};
 use delulu_dictation::stop::{self, InsertResult, Recorded};
@@ -67,6 +67,10 @@ impl DesktopPlatform {
             report: OnceLock::new(),
             speech_model: Arc::default(),
         }
+    }
+
+    pub fn speech_sender(&self) -> Option<mpsc::Sender<EngineJob>> {
+        self.engine.get().cloned()
     }
 
     /// Loads the selected speech model, or any downloaded one, unless it is the
@@ -285,10 +289,24 @@ impl Platform for DesktopPlatform {
         })
     }
 
-    fn deliver(&self, text: String, mode: InsertMode, held: bool) -> BoxFuture<'_, InsertResult> {
-        Box::pin(
-            async move { stop::deliver(&self.inserter, &text, mode, held, self.no_portals).await },
-        )
+    fn paste_target(&self) -> PasteTarget {
+        if self.no_portals {
+            PasteTarget::default()
+        } else {
+            self.inserter.target()
+        }
+    }
+
+    fn deliver(
+        &self,
+        text: String,
+        mode: InsertMode,
+        held: bool,
+        target: PasteTarget,
+    ) -> BoxFuture<'_, InsertResult> {
+        Box::pin(async move {
+            stop::deliver(&self.inserter, &text, mode, held, self.no_portals, target).await
+        })
     }
 
     fn app_running(&self) -> BoxFuture<'_, bool> {

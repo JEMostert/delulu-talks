@@ -45,6 +45,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     eprintln!("Focus the target window within 3 seconds...");
     tokio::time::sleep(Duration::from_secs(3)).await;
-    println!("{:?}", inserter.insert(&text, key).await?);
+    let target = inserter.target();
+    eprintln!("Target captured");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    println!("{:?}", inserter.insert(&text, key, target).await?);
+    // Keep serving the Wayland selection while the recipient requests it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
 }

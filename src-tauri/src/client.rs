@@ -527,6 +527,9 @@ pub(crate) fn models_dir() -> PathBuf {
 /// Sends the status to the window and the tray.
 fn publish(app: &tauri::AppHandle) {
     let status = status(client(app).snapshot().as_ref(), data_dir());
+    if status.phase != "idle" {
+        crate::assistant::cancel_voice(app);
+    }
     let _ = app.emit("status", status.clone());
     tray::set_icon(app, &status.phase);
 }

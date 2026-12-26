@@ -7,6 +7,9 @@ import { TooltipLayer } from "./components/Tooltip";
 import { Pearl } from "./pearl/Pearl";
 import { FirstRun } from "./screens/FirstRun";
 import { Dictate } from "./screens/Dictate";
+import { Assistant } from "./screens/Assistant";
+import { Tasks } from "./screens/Tasks";
+import { Computer } from "./screens/Computer";
 import { Vocabulary } from "./screens/Vocabulary";
 import { Radio } from "./screens/Radio";
 import { Settings } from "./screens/Settings";
@@ -45,12 +48,17 @@ export default function App() {
         radioShown={settings.radio}
         radio={state.radio}
         onNavigate={navigate}
+        onStop={state.stopAll}
+        stopping={state.stopping}
       />
       <main
         className={`page page-${shown.toLowerCase().replace(" ", "-")}`}
         key={shown}
       >
         {shown === "Dictate" && <Dictate state={state} />}
+        {shown === "Assistant" && <Assistant state={state} />}
+        {shown === "Tasks" && <Tasks state={state} />}
+        {shown === "Computer" && <Computer state={state} />}
         {shown === "Vocabulary" && <Vocabulary state={state} />}
         {shown === "Delulu FM" && <Radio state={state} />}
         {shown === "Voice" && <Voice state={state} />}

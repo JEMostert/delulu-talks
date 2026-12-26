@@ -5,7 +5,7 @@ use ashpd::desktop::remote_desktop::{DeviceType, KeyState, RemoteDesktop, Select
 use ashpd::desktop::{PersistMode, Session};
 use async_trait::async_trait;
 
-pub use crate::insert_types::{InsertError, InsertOutcome, InsertStatus, PasteKey};
+pub use crate::insert_types::{InsertError, InsertOutcome, InsertStatus, PasteKey, PasteTarget};
 pub use crate::APP_ID;
 type ClipboardRequest = (String, mpsc::Sender<Result<(), String>>);
 
@@ -121,6 +121,7 @@ struct PortalState {
     token: Option<String>,
 }
 pub struct Inserter {
+    niri: bool,
     clipboard: mpsc::Sender<ClipboardRequest>,
     portal: Box<dyn Portal>,
     state: tokio::sync::Mutex<PortalState>,
@@ -132,7 +133,10 @@ impl Inserter {
         token: Option<String>,
         save_token: Box<dyn Fn(Option<String>) + Send + Sync>,
     ) -> Self {
-        Self::with_portal(token, save_token, Box::new(DesktopPortal))
+        Self {
+            niri: crate::capabilities::niri_session(),
+            ..Self::with_portal(token, save_token, Box::new(DesktopPortal))
+        }
     }
     fn with_portal(
         token: Option<String>,
@@ -142,6 +146,7 @@ impl Inserter {
         let (clipboard, rx) = mpsc::channel();
         std::thread::spawn(move || clipboard_worker(rx));
         Self {
+            niri: false,
             clipboard,
             portal,
             state: tokio::sync::Mutex::new(PortalState {
@@ -181,7 +186,23 @@ impl Inserter {
         }
         Ok(())
     }
+    /// Capture before the microphone opens. Never retarget during transcription.
+    pub fn target(&self) -> PasteTarget {
+        PasteTarget {
+            focus: self
+                .niri
+                .then(|| crate::capabilities::Ipc::connect()?.focus()),
+        }
+    }
+
     pub async fn prepare(&self) -> InsertStatus {
+        if self.niri {
+            let error = crate::virtual_keyboard::run(None).await.err();
+            return self.set_status(InsertStatus {
+                ready: error.is_none(),
+                error,
+            });
+        }
         let mut state = self.state.lock().await;
         let _ = self.ensure_session(&mut state).await;
         self.status()
@@ -201,9 +222,27 @@ impl Inserter {
             .map_err(|e| InsertError::Clipboard(e.to_string()))?
             .map_err(InsertError::Clipboard)
     }
-    pub async fn insert(&self, text: &str, key: PasteKey) -> Result<InsertOutcome, InsertError> {
+    pub async fn insert(
+        &self,
+        text: &str,
+        key: PasteKey,
+        target: PasteTarget,
+    ) -> Result<InsertOutcome, InsertError> {
         let mut state = self.state.lock().await;
         self.copy(text)?;
+        if self.niri {
+            let focus = target
+                .focus
+                .unwrap_or_else(|| Err("Missing dictation focus. Paste manually.".into()));
+            let outcome = match focus {
+                Ok(focus) => crate::virtual_keyboard::run(Some((focus, key))).await,
+                Err(reason) => Err(reason),
+            };
+            return Ok(match outcome {
+                Ok(()) => InsertOutcome::Pasted,
+                Err(reason) => InsertOutcome::CopiedOnly { reason },
+            });
+        }
         Ok(self.paste(&mut state, key).await)
     }
     async fn paste(&self, state: &mut PortalState, key: PasteKey) -> InsertOutcome {
@@ -369,6 +408,35 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn missing_niri_target_copies_without_using_another_input_backend() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let mut inserter = Inserter::with_portal(
+            None,
+            Box::new(|_| panic!("saved a token")),
+            Box::new(MockPortal {
+                calls: Arc::default(),
+                opens: opens.clone(),
+                fail_press: None,
+            }),
+        );
+        inserter.niri = true;
+        let (tx, rx) = mpsc::channel::<ClipboardRequest>();
+        inserter.clipboard = tx;
+        let clipboard = std::thread::spawn(move || {
+            let (text, reply) = rx.recv().unwrap();
+            reply.send(Ok(())).unwrap();
+            text
+        });
+        let result = inserter
+            .insert("test", PasteKey::CtrlV, PasteTarget::default())
+            .await
+            .unwrap();
+        assert!(matches!(result, InsertOutcome::CopiedOnly { .. }));
+        assert_eq!(clipboard.join().unwrap(), "test");
+        assert_eq!(opens.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn portal_failure_keeps_copy_and_reopens_next_time() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let opens = Arc::new(AtomicUsize::new(0));
@@ -392,14 +460,20 @@ mod tests {
             }
         });
         assert_eq!(
-            inserter.insert("Zoë café", PasteKey::CtrlV).await.unwrap(),
+            inserter
+                .insert("Zoë café", PasteKey::CtrlV, inserter.target())
+                .await
+                .unwrap(),
             InsertOutcome::CopiedOnly {
                 reason: "press failed".into()
             }
         );
         assert_eq!(*copied.lock().unwrap(), vec!["Zoë café"]);
         assert!(!inserter.status().ready);
-        let _ = inserter.insert("again", PasteKey::CtrlV).await.unwrap();
+        let _ = inserter
+            .insert("again", PasteKey::CtrlV, inserter.target())
+            .await
+            .unwrap();
         assert_eq!(opens.load(Ordering::SeqCst), 2);
     }
 }

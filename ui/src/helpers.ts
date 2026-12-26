@@ -201,7 +201,12 @@ export const noticeTone = (notice: string): "error" | "info" =>
     : "info";
 /** Confirmations that can fade on their own; anything else waits for a dismiss. */
 export const isTransientNotice = (notice: string) =>
-  ["Copied to clipboard", "Inserted", "Nothing to insert"].includes(notice);
+  [
+    "Copied to clipboard",
+    "Inserted",
+    "Nothing to insert",
+    "Stop requested for all tasks",
+  ].includes(notice);
 /** Splits a comma- or newline-separated list into tidy terms, like the backend does. */
 export const splitTerms = (text: string): string[] =>
   text

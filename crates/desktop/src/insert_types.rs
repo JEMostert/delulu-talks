@@ -20,3 +20,10 @@ pub enum InsertError {
     #[error("clipboard: {0}")]
     Clipboard(String),
 }
+
+/// Opaque per-recording focus proof. An empty target never permits a Niri paste.
+#[derive(Default)]
+pub struct PasteTarget {
+    #[cfg(target_os = "linux")]
+    pub(crate) focus: Option<Result<crate::capabilities::Focus, String>>,
+}

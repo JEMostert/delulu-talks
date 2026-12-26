@@ -319,6 +319,11 @@ pub(crate) async fn reinsert(app: tauri::AppHandle, id: String, raw: Option<bool
             s.store.settings().insert,
             false,
             s.no_portals,
+            if s.no_portals {
+                Default::default()
+            } else {
+                s.inserter.target()
+            },
         )
         .await
     } else {

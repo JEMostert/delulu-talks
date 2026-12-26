@@ -9,6 +9,11 @@ import { MiniPlayer } from "./MiniPlayer";
 const groups: { page: Page; icon: IconName }[][] = [
   [
     { page: "Dictate", icon: "mic" },
+    { page: "Assistant", icon: "assistant" },
+    { page: "Tasks", icon: "tasks" },
+    { page: "Computer", icon: "system" },
+  ],
+  [
     { page: "Vocabulary", icon: "book" },
     { page: "Delulu FM", icon: "radio" },
     { page: "Voice", icon: "voice" },
@@ -44,6 +49,8 @@ export function Rail({
   radioShown,
   radio,
   onNavigate,
+  onStop,
+  stopping,
 }: {
   page: Page;
   status: ipc.Status;
@@ -51,6 +58,8 @@ export function Rail({
   radioShown: boolean;
   radio: RadioState;
   onNavigate: (page: Page) => void;
+  onStop: () => void;
+  stopping: boolean;
 }) {
   const bound = status.hotkey.bound && status.hotkey.trigger;
   return (
@@ -77,6 +86,16 @@ export function Rail({
         ))}
       </nav>
       <div className="rail-foot">
+        <button
+          type="button"
+          className="rail-stop"
+          disabled={stopping}
+          onClick={onStop}
+          data-tip="Cancel running and waiting tasks and stop Computer"
+        >
+          <span className="voice-stop" aria-hidden="true" />
+          {stopping ? "Stopping…" : "Stop all tasks"}
+        </button>
         {radioShown && (
           <MiniPlayer radio={radio} onOpen={() => onNavigate("Delulu FM")} />
         )}

@@ -155,7 +155,13 @@ impl Platform for Fake {
             .push((enabled, vocabulary));
         Box::pin(async move { choose(raw, CleanResult::Skipped, 0) })
     }
-    fn deliver(&self, text: String, _: InsertMode, _: bool) -> BoxFuture<'_, InsertResult> {
+    fn deliver(
+        &self,
+        text: String,
+        _: InsertMode,
+        _: bool,
+        _: delulu_desktop::insert::PasteTarget,
+    ) -> BoxFuture<'_, InsertResult> {
         Box::pin(async move {
             if self.hold_delivery.load(Ordering::SeqCst) {
                 self.delivering.notify_one();
@@ -295,6 +301,28 @@ impl Client {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn compositor_edges_use_the_same_gesture_as_portal_keys() {
+    let s = start(Fake::new(), |_| {});
+    until(&s.daemon, "ready", |s| s.dictation.available).await;
+    let mut c = Client::open(&s.socket).await;
+    // Ignore stray releases and repeats. Hold to dictate, then release to finish.
+    for pressed in [false, true, true] {
+        assert_eq!(
+            c.call("dictation.key", json!({"pressed": pressed})).await["result"],
+            json!({})
+        );
+    }
+    assert_eq!(
+        s.daemon.snapshot().dictation.phase,
+        DictationPhase::Recording
+    );
+    tokio::time::sleep(Duration::from_millis(delulu_core::gesture::HOLD_MS + 10)).await;
+    c.call("dictation.key", json!({"pressed": false})).await;
+    until(&s.daemon, "delivery", idle_after(1)).await;
+    assert_eq!(s.fake.delivered(), [HEARD]);
 }
 
 #[tokio::test]

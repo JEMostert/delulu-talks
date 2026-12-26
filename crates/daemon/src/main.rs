@@ -21,8 +21,12 @@ commands:
                               With DELULU_DAEMON=1 the daemon owns dictation: the
                               shortcut, microphone, speech model, cleanup, typing
                               and History. Quit the Delulu Talks app first.
+  tasks [JSON]                list local tasks or submit an Assistant request
+                              (use @stdin to keep sensitive input out of argv)
+  stop-all                    emergency stop for all Assistant work
   state                       print the state snapshot as JSON
   toggle                      start or stop dictation
+  press / release             forward the dictation key down / up (live daemon)
   events [<topic>…]           print events as they arrive (default: all topics)
 
 The socket defaults to $XDG_RUNTIME_DIR/delulu-talks/daemon.sock.";
@@ -66,6 +70,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--assistant-cargo-worker") {
+        delulu_daemon::assistant::supervisor()
+    }
     let mut raw = std::env::args().skip(1).peekable();
     match raw.peek().map(String::as_str) {
         Some("--version" | "-V") => {
@@ -99,8 +106,10 @@ fn main() -> ExitCode {
     };
     let result = match args.command.as_str() {
         "daemon" => return daemon(socket, &args),
+        "tasks" | "stop-all" => tasks(&socket, &args),
         "state" => state(&socket),
         "toggle" => toggle(&socket),
+        "press" | "release" => dictation_key(&socket, args.command == "press"),
         "events" => events(&socket, &args.rest),
         other => {
             eprintln!("delulud: unknown command {other}\n\n{USAGE}");
@@ -180,12 +189,21 @@ fn daemon(socket: PathBuf, args: &Args) -> ExitCode {
             }
         );
         let daemon = Daemon::new(opts);
+        let mut engine = None;
         if live {
             let store = Store::open_default().map_err(|e| std::io::Error::other(e.to_string()))?;
             let store = Arc::new(store);
             Store::start_daily_pruning(&store);
             let platform = Arc::new(DesktopPlatform::new(Arc::clone(&store)));
-            Live::start(daemon.clone(), store, platform);
+            Live::start(daemon.clone(), store, platform.clone());
+            engine = platform.speech_sender();
+        }
+        if !args.demo {
+            use delulu_daemon::assistant::{speech, Assistant};
+            let service = Assistant::new(speech(engine), daemon.dictation_busy());
+            #[cfg(target_os = "linux")]
+            tokio::spawn(service.clone().monitor_lock());
+            daemon.enable_assistant(service);
         }
         daemon
             .serve(listener, async {
@@ -219,6 +237,12 @@ fn state(socket: &std::path::Path) -> Result<(), ClientError> {
         "{}",
         serde_json::to_string_pretty(&state).map_err(|e| ClientError::Protocol(e.to_string()))?
     );
+    Ok(())
+}
+
+fn dictation_key(socket: &std::path::Path, pressed: bool) -> Result<(), ClientError> {
+    let mut client = Client::connect(socket, "cli")?;
+    client.call(delulu_proto::api::DictationKeyParams { pressed })?;
     Ok(())
 }
 
@@ -261,4 +285,37 @@ fn events(socket: &std::path::Path, topics: &[String]) -> Result<(), ClientError
             return Ok(());
         }
     }
+}
+
+fn tasks(socket: &std::path::Path, args: &Args) -> Result<(), ClientError> {
+    use delulu_proto::api::AssistantParams;
+    use std::io::Read;
+    let request = match (args.command.as_str(), args.rest.as_slice()) {
+        ("stop-all", []) => serde_json::json!({"op":"stop_all"}),
+        ("tasks", []) => serde_json::json!({"op":"list"}),
+        ("tasks", [arg]) => {
+            let mut input = String::new();
+            if arg == "@stdin" {
+                std::io::stdin()
+                    .take(1024 * 1024)
+                    .read_to_string(&mut input)?;
+            } else {
+                input = arg.clone()
+            }
+            serde_json::from_str(&input).map_err(|e| ClientError::Protocol(e.to_string()))?
+        }
+        _ => {
+            return Err(ClientError::Protocol(
+                "Expected tasks [JSON|@stdin] or stop-all".into(),
+            ))
+        }
+    };
+    let mut client = Client::connect(socket, "assistant-cli")?;
+    let result = client.call(AssistantParams { request })?;
+    if args.command == "stop-all" {
+        println!("Stop requested.");
+    } else {
+        println!("{}", result.response);
+    }
+    Ok(())
 }

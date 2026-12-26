@@ -40,7 +40,11 @@ pub(crate) fn start(app: &tauri::AppHandle) {
         s.gesture.lock().unwrap_or_else(|e| e.into_inner()).reset();
         return;
     }
+    crate::assistant::cancel_voice(app);
     let settings = s.store.settings();
+    if !s.no_portals {
+        *s.paste_target.lock().unwrap_or_else(|e| e.into_inner()) = s.inserter.target();
+    }
     // Show the pill before the stream opens so the first levels aren't dropped.
     if settings.overlay {
         s.pill.show(PillState::Listening, None);
@@ -196,7 +200,8 @@ impl StopPorts for AppStop {
     }
     async fn deliver(&self, text: &str, mode: InsertMode, held: bool) -> InsertResult {
         let s = self.shell();
-        deliver(&s.inserter, text, mode, held, s.no_portals).await
+        let target = std::mem::take(&mut *s.paste_target.lock().unwrap_or_else(|e| e.into_inner()));
+        deliver(&s.inserter, text, mode, held, s.no_portals, target).await
     }
     fn last_release(&self) -> Option<Instant> {
         *self

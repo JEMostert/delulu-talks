@@ -12,6 +12,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 
+mod assistant;
 mod cleanup;
 mod client;
 mod context;
@@ -106,6 +107,7 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Arc::new(assistant::Voice::default()))
         .manage(Previews::default())
         .manage(cleanup::AlternativeDownload::default())
         .manage(client::Client::new(socket, toggle))
@@ -123,12 +125,15 @@ fn run_client(socket: Option<std::path::PathBuf>) {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                assistant::cancel_voice(window.app_handle());
                 window.state::<Previews>().cancel();
                 let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
         .invoke_handler(tauri::generate_handler![
+            assistant::assistant,
+            assistant::assistant_voice,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,
@@ -244,6 +249,7 @@ fn run_app() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
+        .manage(Arc::new(assistant::Voice::default()))
         .manage(Previews::default())
         .manage(cleanup::AlternativeDownload::default())
         .manage(Shell {
@@ -274,6 +280,7 @@ fn run_app() {
             }),
             recorder: delulu_audio::Recorder::new(),
             inserter,
+            paste_target: Mutex::default(),
             hotkey: tokio::sync::Mutex::new(None),
             gesture: Mutex::new(Gesture::new()),
             engine: tx,
@@ -300,6 +307,7 @@ fn run_app() {
                 eprintln!("delulu-talks: a dictation daemon is running; restarting as its client");
                 handle.restart();
             }
+            assistant::start(&handle);
             let _ = app_slot.set(handle.clone());
             tray::create(app)?;
             let s = app.state::<Shell>();
@@ -355,12 +363,15 @@ fn run_app() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                assistant::cancel_voice(window.app_handle());
                 window.state::<Previews>().cancel();
                 let _ = window.emit("voice-hidden", ());
                 let _ = window.hide();
             }
         })
         .invoke_handler(tauri::generate_handler![
+            assistant::assistant,
+            assistant::assistant_voice,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,

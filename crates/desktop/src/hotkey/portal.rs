@@ -98,12 +98,27 @@ impl Portal for AshpdPortal {
                 .create_session(Default::default())
                 .await
                 .map_err(|e| e.to_string())?;
+            // The proxy receives signals from all sessions on this connection.
+            // ashpd serializes a Session as its D-Bus object path.
+            let handle = serde_json::to_value(&session).map_err(|e| e.to_string())?;
             let signals = tokio::spawn(async move {
                 loop {
                     let event = tokio::select! {
-                        signal = activated.next() => match signal { Some(s) if s.shortcut_id() == SHORTCUT_ID => Some(PortalEvent::Pressed), Some(_) => None, None => break },
-                        signal = deactivated.next() => match signal { Some(s) if s.shortcut_id() == SHORTCUT_ID => Some(PortalEvent::Released), Some(_) => None, None => break },
-                        signal = changed.next() => match signal { Some(s) => Some(PortalEvent::Changed(trigger(s.shortcuts()))), None => break },
+                        signal = activated.next() => match signal {
+                            Some(s) if handle == s.session_handle().as_str() && s.shortcut_id() == SHORTCUT_ID => Some(PortalEvent::Pressed),
+                            Some(_) => None,
+                            None => break,
+                        },
+                        signal = deactivated.next() => match signal {
+                            Some(s) if handle == s.session_handle().as_str() && s.shortcut_id() == SHORTCUT_ID => Some(PortalEvent::Released),
+                            Some(_) => None,
+                            None => break,
+                        },
+                        signal = changed.next() => match signal {
+                            Some(s) if handle == s.session_handle().as_str() => Some(PortalEvent::Changed(trigger(s.shortcuts()))),
+                            Some(_) => None,
+                            None => break,
+                        },
                     };
                     if let Some(event) = event {
                         if events.send(event).is_err() {

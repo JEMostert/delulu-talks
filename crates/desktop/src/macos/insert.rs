@@ -1,4 +1,4 @@
-pub use crate::insert_types::{InsertError, InsertOutcome, InsertStatus, PasteKey};
+pub use crate::insert_types::{InsertError, InsertOutcome, InsertStatus, PasteKey, PasteTarget};
 pub use crate::APP_ID;
 extern "C" {
     fn delulu_can_paste(prompt: bool) -> bool;
@@ -27,7 +27,15 @@ impl Inserter {
             .and_then(|mut b| b.set_text(text))
             .map_err(|e| InsertError::Clipboard(e.to_string()))
     }
-    pub async fn insert(&self, text: &str, _: PasteKey) -> Result<InsertOutcome, InsertError> {
+    pub fn target(&self) -> PasteTarget {
+        PasteTarget::default()
+    }
+    pub async fn insert(
+        &self,
+        text: &str,
+        _: PasteKey,
+        _: PasteTarget,
+    ) -> Result<InsertOutcome, InsertError> {
         self.copy(text)?;
         Ok(if unsafe { delulu_paste() } {
             InsertOutcome::Pasted

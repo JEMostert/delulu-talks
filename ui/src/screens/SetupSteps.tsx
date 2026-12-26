@@ -71,7 +71,7 @@ export function TypingStep({ state }: Props) {
           <p className="muted">
             {ipc.isMac
               ? "Allow Delulu Talks in System Settings → Privacy & Security → Accessibility."
-              : "Your desktop asks once whether Delulu Talks may type for you."}
+              : "Niri can paste dictation without a permission dialog. Other desktops may ask for permission."}
           </p>
         </div>
         {permission?.ready ? (

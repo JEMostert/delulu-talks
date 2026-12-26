@@ -1,0 +1,24 @@
+# Computer on Niri
+
+Open **Computer** for a live list of windows. Select one and choose **Capture once** for a local preview. The selection alone captures no pixels. If an editor cannot take independent input, save the draft from Tasks. Dictation has its [own intentional insertion path](niri-dictation.md).
+
+## Local API and privacy
+
+- `delulud tasks '{"op":"computer"}'` opens a subscription or reads its latest state. The daemon requests `Version` and `EventStream` over one Niri socket owned by the current user. It tracks window additions, changes, closes, focus and layout changes. The first snapshot may still be connecting. Re-read while observing. No poll for 15 seconds expires the subscription.
+- `{"op":"capture","token":"…"}` is a separate, explicit request to the same daemon. Use the opaque token from the selected entry. The result contains a base64 PNG up to 900 pixels on its longest edge. Treat titles, tokens and images as sensitive. The crate keeps no image history or files. Local callers must manage any copies they make.
+- Stop-all, stream failure, replacement, resize and loss of application focus to a non-window surface invalidate selections. A capture requires an application to have focus, though the selected window can be in the background. The daemon also stops observation on a reported session lock.
+- The capture connection must have the same kernel peer credentials as Niri IPC. Delulu pairs the decimal [Niri mapped ID](https://github.com/niri-wm/niri/blob/e94de141/src/window/mapped.rs) with exactly one [foreign toplevel](https://github.com/niri-wm/niri/blob/e94de141/src/protocols/foreign_toplevel.rs) and checks title and app ID. It requests one frame through [image-copy-capture](https://github.com/niri-wm/niri/blob/e94de141/src/handlers/image_copy_capture.rs) using an anonymous memory buffer. Missing globals, ambiguous identity, unsupported format, timeout or target loss abort the request. There is no full-display fallback. Niri's screenshot action also writes the clipboard, so Delulu never calls it.
+
+## Input boundary
+
+Boran reported Niri 26.04 (`v26.04-392-ge94de141`) on Wayland with xwayland-satellite. Neither [stock IPC](https://github.com/niri-wm/niri/blob/e94de141/niri-ipc/src/lib.rs) nor the [experimental AgentInput patch](https://github.com/lihaoze123/niri-computer-use/blob/main/docs/agent-input.md) provides the required takeover guarantee. The patch can mix input across windows sharing one Wayland client and suppress physical pointer delivery. Its AgentScreenshot writes files and can affect window rules. [Discussion 4547](https://github.com/niri-wm/niri/discussions/4547) describes logical seats and their limits. No compositor patch is installed or bundled.
+
+**All production gestures are blocked**, including on patched Niri. The request parser and planner cover click, drag, scroll, a small key allowlist and single-line text. Points use logical window coordinates with 1/256-pixel precision. Preview pixels include scaling and possibly shadows, so the planner never assumes a preview-to-content mapping. A known XWayland bridge executable is labeled XWayland. Other identified Wayland peers are labeled Wayland, unresolved peers unknown. These process hints cannot prove client identity.
+
+Enabling one GUI worker requires compositor-side ownership of the exact surface generation and whole client. Physical input on any sibling, popup or grab changes, activation, lock, timeout, target loss, stop or disconnect must atomically revoke the lease and release held inputs before human delivery. Evidence must cover existing apps on the actual desktop with unchanged human cursor and focus. Multiple GUI workers remain separately gated.
+
+## Verification on Boran
+
+- `cargo test --locked -p delulu-computer --lib` passed nine tests, including malformed events, token invalidation, same-process focus, bounded buffers and color conversion. A private Wayland socket-pair fixture delivered fractional drag events and a button release on simulated mid-drag revocation.
+- `cargo test --locked -p delulu-computer --test nested -- --ignored` passed with stock Niri under private Xvfb, a temporary home and a private D-Bus session. Two synthetic GTK windows verified background capture, nonuniform PNG pixels, unchanged foreground focus and clipboard, gesture refusal, target loss and stop. Requires Niri, Xvfb, xauth, dbus-run-session, Zenity and wl-clipboard.
+- Strict Clippy passed for all targets of this crate. No live desktop input, live content capture or Mac testing was performed. The fixture and nested test establish protocol behavior only.

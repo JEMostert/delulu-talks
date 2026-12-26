@@ -95,6 +95,7 @@ struct Shared {
     inner: Mutex<Inner>,
     events: broadcast::Sender<Published>,
     effects: OnceLock<Arc<dyn Effects>>,
+    assistant: OnceLock<crate::assistant::Assistant>,
     /// Connections per `hello` client name.
     clients: Mutex<std::collections::HashMap<String, usize>>,
     /// Held from a transition until its effects have started, so the effects of
@@ -126,6 +127,7 @@ impl Daemon {
                 inner: Mutex::new(Inner { state, machine }),
                 events,
                 effects: OnceLock::new(),
+                assistant: OnceLock::new(),
                 clients: Mutex::new(Default::default()),
                 order: Mutex::new(()),
             }),
@@ -134,6 +136,19 @@ impl Daemon {
             daemon.set_effects(Arc::new(demo::DemoEffects));
         }
         daemon
+    }
+
+    pub fn dictation_busy(&self) -> delulu_tasks::Busy {
+        let weak = Arc::downgrade(&self.shared);
+        Arc::new(move || {
+            weak.upgrade()
+                .is_some_and(|s| s.lock().state.dictation.phase != DictationPhase::Idle)
+        })
+    }
+
+    /// Optional in tests and demo mode. Never share a demo with real tasks.
+    pub fn enable_assistant(&self, service: crate::assistant::Assistant) {
+        let _ = self.shared.assistant.set(service);
     }
 
     /// Gives dictation to `effects`. Only the first call counts.
@@ -239,6 +254,24 @@ impl Shared {
     }
 
     fn handle(self: &Arc<Self>, conn: &mut Conn, request: Request) -> Reply {
+        if conn.hello {
+            if let Request::Assistant(params) = request {
+                let Some(service) = self.assistant.get().cloned() else {
+                    return Reply::Now(Err(ApiError::new(
+                        ErrorCode::NotAvailable,
+                        "Assistant is unavailable in this daemon.",
+                    )));
+                };
+                return Reply::Later(Box::pin(async move {
+                    let response =
+                        tokio::task::spawn_blocking(move || service.call(params.request))
+                            .await
+                            .map_err(|_| ApiError::new(ErrorCode::Internal, "Assistant stopped"))?
+                            .map_err(|e| ApiError::new(ErrorCode::InvalidParams, e))?;
+                    to_value(AssistantReply { response })
+                }));
+            }
+        }
         if conn.hello
             && !matches!(
                 request,
@@ -537,6 +570,14 @@ impl Drop for Conn {
 }
 
 async fn connection(shared: Arc<Shared>, stream: UnixStream) {
+    // Don't trust a claimed hello name. Reject peers from other accounts even
+    // if an administrator has loosened the socket permissions.
+    if !stream
+        .peer_cred()
+        .is_ok_and(|peer| peer.uid() == unsafe { libc::geteuid() })
+    {
+        return;
+    }
     let timeout = shared.opts.write_timeout;
     let (mut reader, mut writer) = stream.into_split();
     let mut decoder = LineDecoder::default();

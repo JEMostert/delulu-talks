@@ -16,6 +16,9 @@ struct Daemon {
 impl Daemon {
     fn start(socket: &Path, args: &[&str]) -> Self {
         let child = Command::new(BIN)
+            .env("XDG_DATA_HOME", socket.parent().unwrap().join("data"))
+            .env_remove("DELULU_DAEMON")
+            .env_remove("NIRI_SOCKET")
             .arg("daemon")
             .args(args)
             .arg("--socket")
@@ -181,4 +184,127 @@ fn cli_reports_a_missing_daemon_and_unavailable_dictation() {
     let out = cli(&socket, &["toggle"]);
     assert_eq!(out.status.code(), Some(4));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not_available"));
+}
+
+#[test]
+fn assistant_requests_use_the_private_socket_and_survive_a_real_crash() {
+    use serde_json::{json, Value};
+    let (_dir, socket) = socket_dir();
+    let first = Daemon::start(&socket, &[]);
+    let call = |value: Value| {
+        let out = cli(&socket, &["tasks", &value.to_string()]);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let state = call(json!({"op":"submit","job":{"kind":"editor","text":"Keep this private."}}));
+    assert_eq!(state["tasks"][0]["status"], "blocked");
+    let id = &state["submitted"][0];
+    assert!(
+        cli(&socket, &["tasks", r#"{"op":"shell","command":"date"}"#])
+            .status
+            .code()
+            != Some(0)
+    );
+    first.signal(libc::SIGKILL);
+    first.wait();
+    let _second = Daemon::start(&socket, &[]);
+    let state = call(json!({"op":"list"}));
+    assert_eq!(&state["tasks"][0]["id"], id);
+    assert_eq!(state["tasks"][0]["status"], "paused");
+    call(json!({"op":"resume","id":id}));
+    call(json!({"op":"save","id":id}));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = call(json!({"op":"list"}));
+        if state["tasks"][0]["status"] == "done" {
+            let file = state["tasks"][0]["result"].as_str().unwrap();
+            assert_eq!(std::fs::read_to_string(file).unwrap(), "Keep this private.");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{state}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    call(json!({"op":"submit","job":{"kind":"editor","text":"Cancel me"}}));
+    assert!(cli(&socket, &["stop-all"]).status.success());
+    assert_eq!(
+        call(json!({"op":"list"}))["tasks"][0]["status"],
+        "cancelled"
+    );
+    assert_eq!(
+        call(json!({"op":"computer","stopGeneration":0}))["reason"],
+        "Observation stopped."
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn crashed_daemon_terminates_running_project_tests_without_replaying() {
+    let (dir, socket) = socket_dir();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(
+        project.join("Cargo.toml"),
+        r#"
+[package]
+name = "guard"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "lib.rs"
+[workspace]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='guard'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("lib.rs"),
+        r#"
+#[test]
+fn run() {
+    std::fs::write("started", std::process::id().to_string()).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+"#,
+    )
+    .unwrap();
+    let first = Daemon::start(&socket, &[]);
+    let req =
+        serde_json::json!({"op":"submit","job":{"kind":"tests","path":project},"trusted":true});
+    let out = cli(&socket, &["tasks", &req.to_string()]);
+    assert!(out.status.success(), "{out:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(project.join("started"))
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "{:?}", cli(&socket, &["tasks"]));
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    first.signal(libc::SIGKILL);
+    first.wait();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        if status
+            .lines()
+            .any(|s| s.starts_with("State:") && s.contains("zombie"))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a test was still active after the daemon exited"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _next = Daemon::start(&socket, &[]);
+    let state: serde_json::Value =
+        serde_json::from_slice(&cli(&socket, &["tasks"]).stdout).unwrap();
+    assert_eq!(state["tasks"][0]["status"], "interrupted");
 }

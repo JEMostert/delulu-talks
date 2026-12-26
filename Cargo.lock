@@ -1128,6 +1128,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "delulu-computer"
+version = "1.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "png",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-server",
+]
+
+[[package]]
 name = "delulu-core"
 version = "1.9.0"
 
@@ -1137,6 +1153,7 @@ version = "1.9.0"
 dependencies = [
  "delulu-audio",
  "delulu-cleanup",
+ "delulu-computer",
  "delulu-core",
  "delulu-desktop",
  "delulu-dictation",
@@ -1145,6 +1162,8 @@ dependencies = [
  "delulu-proto",
  "delulu-store",
  "delulu-stt",
+ "delulu-tasks",
+ "dirs 6.0.0",
  "libc",
  "log",
  "serde",
@@ -1166,9 +1185,13 @@ dependencies = [
  "dirs 6.0.0",
  "futures-util",
  "log",
+ "rustix",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "wayland-client",
+ "wayland-protocols-misc",
  "zbus",
 ]
 
@@ -1352,6 +1375,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "delulu-tasks"
+version = "1.9.0"
+dependencies = [
+ "hound",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -6529,6 +6564,19 @@ dependencies = [
  "proc-macro2",
  "quick-xml 0.41.0",
  "quote",
+]
+
+[[package]]
+name = "wayland-server"
+version = "0.31.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dde9c29be0f723a573977de51ee455bf3dfa03652730a74f9dd3b337e374d75"
+dependencies = [
+ "bitflags 2.13.2",
+ "downcast-rs",
+ "rustix",
+ "wayland-backend",
+ "wayland-scanner",
 ]
 
 [[package]]

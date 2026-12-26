@@ -36,6 +36,7 @@ pub async fn deliver(
     mode: InsertMode,
     held: bool,
     no_portals: bool,
+    target: delulu_desktop::insert::PasteTarget,
 ) -> InsertResult {
     if held || no_portals || mode == InsertMode::Off {
         return match inserter.copy(text) {
@@ -52,7 +53,7 @@ pub async fn deliver(
         };
     }
     match inserter
-        .insert(text, paste_key(mode).expect("non-off mode"))
+        .insert(text, paste_key(mode).expect("non-off mode"), target)
         .await
     {
         Ok(InsertOutcome::Pasted) => InsertResult::Pasted,
@@ -267,7 +268,9 @@ pub async fn deliver_and_save(
 fn insert_kind(insert: &InsertResult) -> &'static str {
     match insert {
         InsertResult::Pasted => "pasted",
-        InsertResult::Copied { .. } => "copied",
+        // Older external Niri bridges watch the previous log label and
+        // synthesize a paste, including after a rejected focus check.
+        InsertResult::Copied { .. } => "clipboard",
         InsertResult::Failed { .. } => "failed",
     }
 }
@@ -457,6 +460,7 @@ mod tests {
         let event = delivered(run_stop(&app, req).await);
         assert_eq!(*app.delivered.borrow(), [(CLEAN.to_string(), true)]);
         assert!(matches!(event.insert, InsertResult::Copied { .. }));
+        assert!(app.logs.borrow()[0].contains("delivery=clipboard "));
         // From the release 0.5 s ago, not from the stop 2 s ago.
         let total = app.history.borrow()[0].total_ms;
         assert!((500..1500).contains(&total), "total {total} ms");

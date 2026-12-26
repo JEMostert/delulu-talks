@@ -12,6 +12,9 @@ name = "delulud"
 path = "src/main.rs"
 
 [dependencies]
+delulu-tasks = { path = "../tasks" }
+delulu-computer = { path = "../computer" }
+dirs.workspace = true
 delulu-audio = { path = "../audio" }
 delulu-cleanup = { path = "../cleanup" }
 delulu-core = { path = "../core" }

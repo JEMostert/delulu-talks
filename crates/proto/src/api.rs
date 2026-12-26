@@ -94,6 +94,7 @@ macro_rules! methods {
 methods! {
     /// Must come first. Agrees on the protocol version.
     Hello = "hello" (HelloParams) -> HelloResult;
+    Assistant = "assistant.call" (AssistantParams) -> AssistantReply;
     /// The full snapshot.
     GetState = "state.get" (GetStateParams) -> AppState;
     /// Start receiving events for these topics (added to earlier subscriptions).
@@ -101,6 +102,8 @@ methods! {
     Unsubscribe = "unsubscribe" (UnsubscribeParams) -> Subscribed;
     /// Start dictation when idle, stop it when recording.
     Toggle = "dictation.toggle" (ToggleParams) -> DictationReply;
+    /// A physical dictation binding forwarded by the compositor.
+    DictationKey = "dictation.key" (DictationKeyParams) -> Acknowledged;
     /// Abandon the current dictation. Succeeds when idle too.
     Cancel = "dictation.cancel" (CancelParams) -> DictationReply;
     /// A page of History, newest first, optionally matching a search.
@@ -126,6 +129,19 @@ methods! {
     HotkeyConfigure = "hotkey.configure" (HotkeyConfigureParams) -> Acknowledged;
     /// Model files changed on disk (a download finished): load what is now there.
     ModelsRefresh = "models.refresh" (ModelsRefreshParams) -> Acknowledged;
+}
+
+/// The Assistant validates the tagged operation before scheduling any work.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AssistantParams {
+    #[ts(type = "unknown")]
+    pub request: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AssistantReply {
+    #[ts(type = "unknown")]
+    pub response: Value,
 }
 
 /// The reply of a method that only reports success.
@@ -263,6 +279,11 @@ pub struct Subscribed {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ToggleParams {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DictationKeyParams {
+    pub pressed: bool,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CancelParams {}
@@ -631,8 +652,9 @@ mod tests {
             }
             .into_request(),
             ToggleParams {}.into_request(),
+            DictationKeyParams { pressed: true }.into_request(),
         ];
-        assert_eq!(METHODS.len(), 20);
+        assert_eq!(METHODS.len(), 22);
         for request in requests {
             let line = serde_json::to_string(&RequestMessage::new(9, &request)).unwrap();
             assert_eq!(parse_request(&line), Ok((9, request)));

@@ -16,6 +16,7 @@ pub(crate) struct Shell {
     pub(crate) status: Mutex<Status>,
     pub(crate) recorder: delulu_audio::Recorder,
     pub(crate) inserter: Inserter,
+    pub(crate) paste_target: Mutex<delulu_desktop::insert::PasteTarget>,
     pub(crate) hotkey: tokio::sync::Mutex<Option<Hotkey>>,
     pub(crate) gesture: Mutex<Gesture>,
     pub(crate) engine: mpsc::Sender<EngineJob>,
