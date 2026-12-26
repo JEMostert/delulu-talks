@@ -9,10 +9,14 @@ pub(super) fn detach(d: &Dive, disconnect: bool) -> Result<()> {
     s.view.main = None;
     s.view.companion = None;
     s.view.messages.clear();
+    s.view.asked.clear();
+    s.view.reply.clear();
+    s.view.card = None;
     s.last_answer = None;
     s.view.error.clear();
     if disconnect {
-        if !s.view.restoring {
+        // Cancelling a sign-in keeps an earlier saved one.
+        if s.auth.is_none() {
             pairing::forget()?;
             s.view.remembered = false;
             s.view.saved = false;

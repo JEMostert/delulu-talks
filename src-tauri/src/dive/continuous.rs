@@ -34,7 +34,7 @@ pub(super) fn start(app: &AppHandle, d: &Dive, epoch: u64) -> Result<()> {
             return Err("Finish the current recording first.".into());
         }
         if !s.view.overlay {
-            return Err("Continuous listening needs the desktop pearl.".into());
+            return Err("The desktop pearl could not open, so Dive cannot keep listening. Record once instead.".into());
         }
         let pause = s
             .view

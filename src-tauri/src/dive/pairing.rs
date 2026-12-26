@@ -393,9 +393,6 @@ pub(super) fn connect(d: &Dive, url: String, assisted: bool, remember: bool) -> 
     if (assisted || remember) && local(&url).is_none() {
         return Err("T3 Code changed. Reopen Connect T3 to try again.".into());
     }
-    forget()?;
-    s.view.remembered = false;
-    s.view.saved = false;
     begin(d, &mut s, url, assisted, remember, None);
     Ok(())
 }
@@ -524,6 +521,10 @@ fn begin(
             let restored = std::mem::take(&mut s.view.restoring);
             match result {
                 Ok((client, providers, profile, binding)) => {
+                    // The new sign-in worked, so the one it replaces can go.
+                    if !restored {
+                        let _ = forget();
+                    }
                     s.view.remembered = binding.is_some_and(|b| {
                         if restored || b.publish().is_some() {
                             pending.binding = None;
