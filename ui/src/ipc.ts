@@ -23,7 +23,9 @@ export type Phase =
   | "recording"
   | "transcribing"
   | "error";
+export type NiriShortcut = { trigger: string; hold: boolean };
 export type HotkeyStatus = {
+  niri?: NiriShortcut;
   bound: boolean;
   trigger: string | null;
   error: string | null;
@@ -411,6 +413,9 @@ export const stopMicTest = () => invoke<void>("stop_mic_test");
 export const startDictation = () => invoke<void>("start_dictation");
 export const stopDictation = () => invoke<void>("stop_dictation");
 export const prepareInsert = () => invoke<InsertStatus>("prepare_insert");
+export const niriShortcut = () => invoke<NiriShortcut | null>("niri_shortcut");
+export const setNiriShortcut = (current: string, trigger: string) =>
+  invoke<NiriShortcut>("set_niri_shortcut", { current, trigger });
 export const changeHotkey = () => invoke<void>("change_hotkey");
 export const getHistory = (query: string | null, limit: number) =>
   invoke<HistoryEntry[]>("get_history", { query, limit });

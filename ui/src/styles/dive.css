@@ -287,7 +287,7 @@
   justify-self: start;
 }
 .dive-composer textarea,
-.dive-dialog input[type="url"] {
+.dive-dialog input:is([type="url"], [type="text"]) {
   display: block;
   width: 100%;
   border-radius: var(--r-control);
@@ -333,7 +333,7 @@
 .dive-dialog label {
   font-weight: 600;
 }
-.dive-dialog input[type="url"] {
+.dive-dialog input:is([type="url"], [type="text"]) {
   margin-top: 6px;
   font-weight: 400;
 }

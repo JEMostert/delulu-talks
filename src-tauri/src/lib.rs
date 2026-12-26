@@ -22,6 +22,8 @@ mod engine;
 mod ipc;
 mod models;
 mod music;
+#[cfg(target_os = "linux")]
+mod niri;
 mod radio;
 mod state;
 mod tray;
@@ -144,6 +146,10 @@ fn run_client(socket: Option<std::path::PathBuf>) {
             assistant::assistant,
             assistant::assistant_voice,
             dive::dive,
+            #[cfg(target_os = "linux")]
+            niri::niri_shortcut,
+            #[cfg(target_os = "linux")]
+            niri::set_niri_shortcut,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,
@@ -392,6 +398,10 @@ fn run_app() {
             assistant::assistant,
             assistant::assistant_voice,
             dive::dive,
+            #[cfg(target_os = "linux")]
+            niri::niri_shortcut,
+            #[cfg(target_os = "linux")]
+            niri::set_niri_shortcut,
             cleanup::list_cleanup_models,
             cleanup::download_cleanup_model,
             cleanup::cancel_cleanup_model,

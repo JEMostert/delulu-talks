@@ -328,8 +328,9 @@ export function HistoryPanel({ state }: { state: AppState }) {
                 <p>
                   {hotkeyKeys(status?.hotkey.trigger).length ? (
                     <>
-                      Hold <Keys trigger={status?.hotkey.trigger} /> in any app
-                      and talk
+                      {status?.hotkey.niri?.hold === false ? "Press" : "Hold"}{" "}
+                      <Keys trigger={status?.hotkey.trigger} /> in any app and
+                      talk
                     </>
                   ) : (
                     "Set a hotkey to start talking"

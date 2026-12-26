@@ -206,6 +206,11 @@ pub(crate) async fn bind_hotkey(app: &tauri::AppHandle) {
     if guard.is_some() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if crate::niri::niri_shortcut().await.is_some() {
+        // Niri already sends the gesture through single-instance IPC.
+        return;
+    }
     let callback_app = app.clone();
     let (hotkey, status) = Hotkey::bind(
         delulu_desktop::hotkey::DEFAULT_TRIGGER,

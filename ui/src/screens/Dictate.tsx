@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import * as ipc from "../ipc";
 import { insertMessage, languageName, toggleLanguage } from "../helpers";
 import { CleanupLine } from "../components/CleanupControl";
@@ -18,18 +19,21 @@ import { errorText, type AppState } from "../state";
 /** Dictation: the pearl and every dictation setting, beside the full history. */
 export function Dictate({ state }: { state: AppState }) {
   const { status, recovery, setRecovery, copy, setNotice } = state;
+  const [editing, setEditing] = useState<ipc.NiriShortcut>();
   if (!status) return null;
   const changeHotkey = () =>
-    void ipc
-      .changeHotkey()
-      .then(
-        () =>
-          !ipc.isMac &&
-          setNotice(
-            "Pick a new key in the window that opened, or in your system’s shortcut settings.",
-          ),
-      )
-      .catch((e) => setNotice(errorText(e)));
+    status.hotkey.niri
+      ? setEditing(status.hotkey.niri)
+      : void ipc
+          .changeHotkey()
+          .then(
+            () =>
+              !ipc.isMac &&
+              setNotice(
+                "Pick a new key in the window that opened, or in your system’s shortcut settings.",
+              ),
+          )
+          .catch((e) => setNotice(errorText(e)));
   return (
     <div className="dictate">
       <div className="dictate-side">
@@ -66,6 +70,13 @@ export function Dictate({ state }: { state: AppState }) {
         <DictateSettings state={state} onHotkey={changeHotkey} />
       </div>
       <HistoryPanel state={state} />
+      {editing && (
+        <NiriEditor
+          shortcut={editing}
+          close={() => setEditing(undefined)}
+          save={state.setNiri}
+        />
+      )}
     </div>
   );
 }
@@ -102,7 +113,10 @@ function DictateSettings({
       className="glass-card dictate-settings"
       aria-label="Dictation settings"
     >
-      <Line label="Hotkey">
+      <Line
+        label="Hotkey"
+        tip={status.hotkey.niri ? "Configured in Niri" : undefined}
+      >
         {status.hotkey.error && (
           <span
             className="line-alert"
@@ -123,6 +137,12 @@ function DictateSettings({
           onChange={(value) => void update("microphone", value || null)}
         >
           <option value="">System default</option>
+          {settings.microphone &&
+            !microphones.some((m) => m.id === settings.microphone) && (
+              <option disabled value={settings.microphone}>
+                Selected mic unavailable
+              </option>
+            )}
           {microphones.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -261,5 +281,95 @@ function YourLanguages({ state }: { state: AppState }) {
           ))}
       </Select>
     </Line>
+  );
+}
+
+function NiriEditor({
+  shortcut,
+  close,
+  save,
+}: {
+  shortcut: ipc.NiriShortcut;
+  close: () => void;
+  save: (key: ipc.NiriShortcut) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [value, setValue] = useState(shortcut.trigger);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="dive-dialog"
+      aria-label="Change Niri hotkey"
+      onCancel={close}
+    >
+      <div className="dive-bar">
+        <h2>Change Niri hotkey</h2>
+        <IconButton icon="close" label="Close" onClick={close} />
+      </div>
+      <p>
+        {shortcut.hold
+          ? "Hold to dictate, then release to finish."
+          : "Press once to dictate and again to finish."}{" "}
+        Saving updates this binding in your Niri configuration.
+      </p>
+      <label>
+        Shortcut
+        <input
+          type="text"
+          value={value}
+          spellCheck={false}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError("");
+          }}
+          placeholder="Super+Shift+Z"
+        />
+      </label>
+      <p>
+        Type a combination such as Super+Shift+Z. Use Super, Ctrl or Alt with a
+        letter, number, Space or F1–F12.
+      </p>
+      {error && (
+        <p className="work-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="work-actions">
+        <button className="button" onClick={close}>
+          Cancel
+        </button>
+        <button
+          className="button primary"
+          disabled={busy || !value.trim() || shortcut.trigger === value.trim()}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const trigger = value
+                .split("+")
+                .map(
+                  (k) =>
+                    k.trim().slice(0, 1).toUpperCase() +
+                    k.trim().slice(1).toLowerCase(),
+                )
+                .join("+");
+              save(await ipc.setNiriShortcut(shortcut.trigger, trigger));
+              close();
+            } catch (e) {
+              setError(errorText(e));
+              setBusy(false);
+            }
+          }}
+        >
+          Save shortcut
+        </button>
+      </div>
+    </dialog>
   );
 }

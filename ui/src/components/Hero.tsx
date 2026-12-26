@@ -36,6 +36,12 @@ function hint(status: ipc.Status, onHotkey: () => void): ReactNode {
             Set a hotkey
           </button>
         </>
+      ) : status.hotkey.niri ? (
+        <span className="hero-hold">
+          {status.hotkey.niri.hold ? "Hold" : "Press"}{" "}
+          <Keys trigger={status.hotkey.trigger} />{" "}
+          {status.hotkey.niri.hold ? "and talk" : "to start or stop"}
+        </span>
       ) : (
         <span
           className="hero-hold"
@@ -48,7 +54,13 @@ function hint(status: ipc.Status, onHotkey: () => void): ReactNode {
         </span>
       );
     case "recording":
-      return <span>Let go when you’re done</span>;
+      return (
+        <span>
+          {status.hotkey.niri?.hold === false
+            ? "Press again when you’re done"
+            : "Let go when you’re done"}
+        </span>
+      );
     case "transcribing":
       return <span>Turning your voice into text</span>;
     case "loadingModel":

@@ -14,7 +14,12 @@ const COPY: &str = "/usr/bin/wl-copy";
 const KEYRING: &str = "/usr/bin/secret-tool";
 const MANUAL: &str = "Could not prepare a code. Open T3 Code, then retry or use manual sign-in.";
 
+const RESTART: &str = "T3 Code was updated while open. Quit and reopen T3 Code, then try again.";
+
 struct Local {
+    pid: u32,
+    previous: bool,
+    bundle: Option<RunningBundle>,
     directory: PathBuf,
     executable: PathBuf,
     environment: String,
@@ -40,23 +45,72 @@ fn local(url: &str) -> Option<Local> {
     let environment =
         std::fs::read_to_string(runtime.directory.join("userdata/environment-id")).ok()?;
     Some(Local {
+        pid: runtime.pid?,
+        previous: path.ends_with(" (deleted)"),
+        bundle: None,
         directory: runtime.directory,
         executable,
         environment: Uuid::parse_str(environment.trim()).ok()?.to_string(),
     })
 }
 
+// A package upgrade can replace T3's CLI while the running server still
+// owns the old database schema. Only use that server's original, root-owned
+// app archive. Pin the opened file for both creation and revocation.
+struct RunningBundle {
+    dir: tempfile::TempDir,
+    _archive: std::fs::File,
+}
+
 impl Local {
+    fn running_bundle(&self) -> Option<RunningBundle> {
+        use std::os::{
+            fd::AsRawFd,
+            unix::fs::{symlink, MetadataExt},
+        };
+        let archive = self.executable.parent()?.join("resources/app.asar");
+        let expected = format!("{} (deleted)", archive.display());
+        let files = std::fs::read_dir(format!("/proc/{}/fd", self.pid)).ok()?;
+        for entry in files.flatten() {
+            if std::fs::read_link(entry.path()).ok().as_deref() != Some(Path::new(&expected)) {
+                continue;
+            }
+            let file = std::fs::File::open(entry.path()).ok()?;
+            let metadata = file.metadata().ok()?;
+            let pinned = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+            if !metadata.is_file()
+                || metadata.uid() != 0
+                || metadata.mode() & 0o022 != 0
+                || std::fs::read_link(&pinned).ok()? != Path::new(&expected)
+            {
+                return None;
+            }
+            let dir = tempfile::tempdir().ok()?;
+            symlink(pinned, dir.path().join("app.asar")).ok()?;
+            symlink(
+                archive.with_extension("asar.unpacked"),
+                dir.path().join("app.asar.unpacked"),
+            )
+            .ok()?;
+            return Some(RunningBundle {
+                dir,
+                _archive: file,
+            });
+        }
+        None
+    }
+
     fn cli(&self, op: &str) -> Command {
         let mut cmd = Command::new(&self.executable);
+        let resources = if let Some(bundle) = &self.bundle {
+            cmd.args(["--preserve-symlinks-main", "--preserve-symlinks"]);
+            bundle.dir.path().to_path_buf()
+        } else {
+            self.executable.parent().unwrap().join("resources")
+        };
         cmd.env("ELECTRON_RUN_AS_NODE", "1")
             .env("T3CODE_HOME", &self.directory)
-            .arg(
-                self.executable
-                    .parent()
-                    .unwrap()
-                    .join("resources/app.asar/apps/server/dist/bin.mjs"),
-            )
+            .arg(resources.join("app.asar/apps/server/dist/bin.mjs"))
             .args(["auth", "pairing", op, "--base-dir"])
             .arg(&self.directory)
             .stdin(Stdio::null())
@@ -78,18 +132,24 @@ impl Drop for Pairing {
         self.clipboard.take();
         let mut cmd = self.server.cli("revoke");
         cmd.arg(&self.id).stdout(Stdio::null());
+        let bundle = self.server.bundle.take();
         tokio::spawn(async move {
+            let _bundle = bundle;
             let _ = timeout(Duration::from_secs(8), cmd.status()).await;
         });
     }
 }
 
 async fn copy_code(url: &str) -> Result<Pairing> {
-    let server = local(url).ok_or(MANUAL)?;
+    let mut server = local(url).ok_or(MANUAL)?;
+    if server.previous {
+        server.bundle = Some(server.running_bundle().ok_or(RESTART)?);
+    }
     let output = timeout(
         Duration::from_secs(10),
         server
             .cli("create")
+            .stderr(Stdio::piped())
             .args([
                 "--scope",
                 "orchestration:read",
@@ -106,8 +166,17 @@ async fn copy_code(url: &str) -> Result<Pairing> {
     .await
     .ok()
     .and_then(|r| r.ok())
-    .filter(|out| out.status.success())
     .ok_or(MANUAL)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        if server.previous
+            || detail.contains("ServerOwnsDatabaseError")
+            || detail.contains("database schema")
+        {
+            return Err(RESTART.into());
+        }
+        return Err(MANUAL.into());
+    }
     #[derive(Deserialize)]
     struct Code {
         id: String,
@@ -414,6 +483,9 @@ mod tests {
             id: Uuid::new_v4(),
         };
         let mut server = Local {
+            pid: 0,
+            previous: false,
+            bundle: None,
             directory: PathBuf::new(),
             executable: PathBuf::new(),
             environment: binding.environment.clone(),

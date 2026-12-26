@@ -4,9 +4,19 @@ Keep the cursor in the destination while recording. The native pearl uses
 layer-shell with keyboard interactivity disabled, an empty input region and no
 exclusive zone. It stays hidden if it cannot set that region.
 
-Use the [Global Shortcuts portal](https://github.com/niri-wm/niri/wiki/Global-Shortcuts)
-when available. Delulu shows the assigned key only after the portal returns a
-nonempty trigger. An existing Niri bind to `delulu-talks --toggle` still works.
+Talks recognizes a single direct `delulu-talks --toggle` binding in the main
+Niri KDL file. A spawn on both press and release is hold-to-talk. A single
+spawn is a toggle. The app reads the configured binding and checks it with
+`niri validate`. Niri IPC does not report active keybindings. The standalone
+app skips portal registration for this shortcut.
+
+Use the pencil beside **Hotkey** and choose **Save shortcut** to change the
+existing direct binding. Delulu checks for common aliases and conflicts,
+validates a temporary copy and atomically replaces just the key name in
+the configuration. Linked and read-only files remain untouched. Shell
+wrappers, include files and ambiguous bindings require manual configuration.
+Other setups continue to use the [Global Shortcuts portal](https://github.com/niri-wm/niri/wiki/Global-Shortcuts).
+
 For a running dictation daemon (`DELULU_DAEMON=1 delulud daemon`), this optional
 [Niri binding](https://github.com/niri-wm/niri/wiki/Configuration%3A-Key-Bindings)
 forwards down and up separately through `dictation.key`. A 400 ms hold records
@@ -21,8 +31,8 @@ binds {
 }
 ```
 
-Choose one binding for the key. Delulu does not edit the compositor configuration
-or claim that a manual binding is registered with the portal.
+Choose one binding for the key. The daemon example uses its own gesture
+handling and is outside the direct shortcut editor.
 
 ## Paste boundary
 
@@ -45,7 +55,12 @@ dictation and history reinsertion. It offers no isolated agent input.
 
 Boran ran Wayland on stock Niri 26.04 (v26.04-392-ge94de141). Read-only checks
 found GlobalShortcuts v2, layer-shell v5 and virtual keyboard v1, with no
-RemoteDesktop backend. The live configuration and desktop were left untouched.
+RemoteDesktop backend. The current app detected the existing Super+Z press and release binding.
+The obsolete journal-based paste helper was stopped, backed up and removed
+from startup. The binding itself was unchanged. A private native session
+verified shortcut editing, settings round trips and loading Parakeet, then
+Whisper and then Parakeet again. The UI checks used simulated IPC in both
+themes, including rapid consecutive edits.
 
 The isolated test uses Xvfb, a private D-Bus session, a temporary home and
 runtime directory, Niri, wtype and Python with GTK 3 bindings. Run from the

@@ -111,7 +111,13 @@ export function Rail({
           // Dictate's pearl already announces each change.
           role={page === "Dictate" ? undefined : "status"}
           data-tip={
-            bound ? "Hold to talk, or tap to start and stop" : "No hotkey set"
+            status.hotkey.niri
+              ? status.hotkey.niri.hold
+                ? "Hold to talk"
+                : "Press to start and stop"
+              : bound
+                ? "Hold to talk, or tap to start and stop"
+                : "No hotkey set"
           }
         >
           <span className="status-dot" aria-hidden="true" />

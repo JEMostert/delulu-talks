@@ -20,7 +20,34 @@ export type Page =
   | "Settings";
 export const errorText = (error: unknown) => String(error);
 export function useAppState() {
-  const [status, setStatus] = useState<ipc.Status>();
+  const [nativeStatus, setStatus] = useState<ipc.Status>();
+  const [niri, setNiri] = useState<ipc.NiriShortcut | null>(null);
+  const status =
+    nativeStatus && niri
+      ? {
+          ...nativeStatus,
+          hotkey: { bound: true, trigger: niri.trigger, error: null, niri },
+        }
+      : nativeStatus;
+  useEffect(() => {
+    if (ipc.isMac) return;
+    let revision = 0;
+    function refresh() {
+      const id = ++revision;
+      void ipc
+        .niriShortcut()
+        .then((key) => {
+          if (id === revision) setNiri(key?.trigger ? key : null);
+        })
+        .catch(() => {});
+    }
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      ++revision;
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
   const [cleanupStatus, setCleanupStatus] = useState<ipc.CleanupStatus>();
   const [settings, setSettings] = useState<ipc.Settings>();
   const [microphones, setMicrophones] = useState<ipc.InputDevice[]>([]);
@@ -165,7 +192,10 @@ export function useAppState() {
   }, [refreshModels, refreshHistory]);
   const microphoneVisible = showsMicrophone(page, status?.phase, step);
   useEffect(() => {
-    if (microphoneVisible) void refreshMicrophones();
+    if (!microphoneVisible) return;
+    void refreshMicrophones();
+    window.addEventListener("focus", refreshMicrophones);
+    return () => window.removeEventListener("focus", refreshMicrophones);
   }, [microphoneVisible, refreshMicrophones]);
   useEffect(() => {
     if (!settings) return;
@@ -196,16 +226,23 @@ export function useAppState() {
       );
     }
   }, [settings, cleanupStatus]);
+  // IPC writes a whole settings object. Serialize edits so a second choice
+  // cannot undo the first while its response is still in flight.
+  const writes = useRef(Promise.resolve());
   async function update<K extends keyof ipc.Settings>(
     key: K,
     value: ipc.Settings[K],
   ) {
     if (!settings) return;
-    try {
-      setSettings(await ipc.setSettings(settingsPatch(settings, key, value)));
-    } catch (e) {
-      setNotice(errorText(e));
-    }
+    writes.current = writes.current.then(async () => {
+      try {
+        const latest = await ipc.getSettings();
+        setSettings(await ipc.setSettings(settingsPatch(latest, key, value)));
+      } catch (e) {
+        setNotice(errorText(e));
+      }
+    });
+    return writes.current;
   }
   /** Download speech model `id`, by default the selected one. */
   async function download(id = settings?.model) {
@@ -315,6 +352,7 @@ export function useAppState() {
     cleanupStatus,
     cleanupModels,
     setStatus,
+    setNiri,
     settings,
     microphones,
     languages,

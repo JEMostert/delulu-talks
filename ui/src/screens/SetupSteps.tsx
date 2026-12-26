@@ -58,8 +58,11 @@ export function TypingStep({ state }: Props) {
     <>
       <h1>Your talk key</h1>
       <p className="lead">
-        Hold it in any app, talk, and let go. Your words are typed where your
-        cursor is. A quick tap starts, another tap stops.
+        {status?.hotkey.niri?.hold === false
+          ? "Press once to start dictating and again to stop."
+          : "Hold it in any app, talk, and let go."}{" "}
+        Your words are typed where your cursor is.{" "}
+        {!status?.hotkey.niri && "A quick tap starts, another tap stops."}
       </p>
       <div className="setup-keys">
         <Keys trigger={status?.hotkey.trigger} large />
