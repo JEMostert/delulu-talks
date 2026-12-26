@@ -2,11 +2,11 @@
 
 ## Connect T3 Code
 
-Dive always works with **Full access** and never pauses for approvals. The Actions model can run tools, change files and operate the computer as soon as you ask. Nearby voices can be picked up too, so stop listening when others are talking.
+Dive always works with **Full access** and never pauses for approvals. Its model can run tools, change files and operate the computer as soon as you ask. Nearby voices can be picked up too, so stop listening when others are talking.
 
 1. Open T3 Code on this computer. In **Dive**, choose **Connect T3**, then **Copy code and open T3**. Delulu puts a private, single-use code on your clipboard for five minutes and opens T3's sign-in page.
 2. Paste the code into **Sign-in code**, choose **Full access** and approve. T3 preselects Auto. A narrower choice is refused with an explanation.
-3. Return to Delulu and choose your two models.
+3. Return to Delulu and choose your model.
 
 While the approval is pending, **Copy code again** puts the same code back on the clipboard and **Open the page again** shows the same page. Delulu says so when something else replaces the code. An expired code needs a new connection.
 
@@ -18,39 +18,50 @@ For other setups expand **Sign in by hand** and use the local loopback MCP endpo
 
 ## Use Dive
 
-1. Choose **Conversation** for understanding speech, following the conversation and writing short on-screen replies. Choose **Actions** for using tools. Each list comes from the connected server and includes effort choices where available. Save both choices.
+1. Choose one **Model**. It talks with you and does the work. The list comes from the connected server and includes effort choices where available. A fast model that can use tools feels best.
 2. Choose **Start listening**. One press shows the desktop pearl on supported Wayland desktops and opens the microphone, waiting for the speech model if it is still loading. You can also type a message at any time, or record once and review the transcript before sending.
-3. Speak naturally and pause. Try “Find my Niri computer thread in T3 Code and open it.” You can ask a question while a job runs. The pearl shows a short text box or card, silently. The app keeps the full reply. **Show replies under the pearl** hides or shows the desktop text. A live microphone indicator remains visible either way.
-4. **Stop listening** closes the live microphone and discards unfinished speech. Already sent requests can finish. **End Dive** also clears the local conversation display and requests interruption of both active T3 turns. **Stop all** also cancels local work. Check for partial effects before retrying interrupted actions.
+3. Speak naturally and pause. Try “Find my Niri computer thread in T3 Code and open it.” Keep talking while a job runs: correct it, ask something, or add the next request. The pearl shows a short text box or card, silently. The app keeps the full reply. **Show replies under the pearl** hides or shows the desktop text. A live microphone indicator remains visible either way.
+4. **Stop listening** closes the live microphone and discards unfinished speech. Already sent requests can finish. **End Dive** also clears the local conversation display and requests interruption of the active T3 turn. **Stop all** also cancels local work. Check for partial effects before retrying interrupted actions.
 
 **Live listening continues when you close the window.** Nearby voices can be picked up. Dictation takes over the microphone and listening resumes when it is done. Losing the desktop pearl, a reported session lock or an emergency stop also ends capture. The app never starts live listening at login. To end Dive from a terminal use `delulu-talks --end-dive`. The app installs no shortcut and changes no compositor settings.
 
 ## The pointer on your screen
 
-Ask “Open a new tab, go to Kleki and draw a cat.” On Niri, Actions works in your own browser and apps with a real mouse and keyboard. A small oyster shows where it is: its shells meet at the exact click point and snap shut on a click. It looks at a picture of the window, acts, and looks again to check.
+Ask “Open a new tab, go to Kleki and draw a cat.” On Niri, Dive works in your own browser and apps with a real mouse and keyboard. A small oyster shows where it is: its shells meet at the exact click point and snap shut on a click. It looks at a picture of the window, acts, and looks again to check.
 
-![A cat drawn by the Actions model in Vivaldi](assets/dive-pointer-kleki.png)
+![A cat drawn by Dive in Vivaldi](assets/dive-pointer-kleki.png)
 
 - **Your mouse is shared.** While Dive clicks or draws, it moves your real cursor and brings the window to the front. Move your mouse and Dive lets go at once. It waits for a pause before it takes the mouse again. Switching windows, **Stop all** and a session lock also make it let go.
 - **It can point things out.** Ask “Where do I download this?” and Dive can put a ring, an arrow or a short label on your screen without touching the mouse. Clicks go through these marks.
-- **It sees the window in front.** Pictures of that window go to the model you chose for Actions. Anything lying over the window, such as a notification, is in the picture too.
+- **It sees the window in front.** Pictures of that window go to the model you chose. Anything lying over the window, such as a notification, is in the picture too.
+
+## One chat and a queue
+
+Everything you say goes to one T3 Code thread, and the model in it does the work itself. There is no second model to brief, wait for and summarize, so a request takes one model turn.
+
+- **Say the next thing right away.** Each message is sent at once. T3 hands it to the turn in progress, so “no, the other one” and “stop” arrive between two steps. A separate request waits its turn. If T3 cannot hand a message over, it lines it up behind the current turn. Up to 16 can wait, and Dive shows how many do.
+- **First words come early.** Short remarks such as “I’m on it” appear while the work continues. The last message always stays in the chat.
+- **Long local jobs run beside the chat.** Dive can put transcriptions, project tests, drafts and action items in the [Tasks queue](assistant.md), which has its own 16 waiting places and two workers. It announces the end of any job in that queue. That announcement stays on this computer and uses no model turn.
+- **Stop this job** ends the current turn and takes back the waiting requests first. Listening goes on. Your next message waits until the stop has gone through.
+
+Builds before the 1.9 release saved a Conversation and an Actions model. Dive keeps the Actions model with its effort and rewrites `dive-models.json` when it connects.
 
 ## How a turn works
 
 - The microphone streams locally. WebRTC voice detection runs in 20 ms frames with a short pre-roll. Delulu waits for 1.2 seconds of quiet by default. Change **Pause before sending** in **Dive settings** from 0.8 to 3 seconds. Silence alone creates no request. A minute without a pause stops capture and discards the unfinished segment.
-- Local speech recognition sends completed text to Conversation. Audio stays on the device. Live speech skips manual transcript review. A bounded buffer keeps recording independent of transcription. Overload stops capture instead of silently dropping part of a request.
-- Conversation can stay quiet, answer, display a card, stop work or request an action. It receives recent context through its own T3 chat. Incomplete thoughts and overheard conversation should produce a quiet response. This decision depends on the selected model. It can misinterpret speech or background voices.
-- On the first request of a new chat, Dive starts Actions with its standing instructions and waits for readiness. This costs an extra model turn. Conversation gets the ID of this specific Actions thread. Both are persistent No project threads in default interaction mode.
-- Conversation calls `t3_thread_send` directly to assign work, steer a running task or queue a separate job. It can read progress with `t3_thread_read`. Delulu watches the actual run IDs, sends the outcome back to Conversation and keeps listening during work. It never submits a job from a text block. Check T3 before retrying uncertain deliveries.
-- The instructions limit Conversation to messaging and reading its worker. T3 can expose other tools. This is a model instruction, not a sandbox. Dive interrupts unexpected new worker runs it detects while summarizing a result, but cannot undo effects that have already happened. Both run with Full access and never ask for approval. The Actions instructions still forbid deleting, overwriting, publishing, buying or messaging anyone unless you asked for it. A model can still ask a question in its thread. Dive then links to it. The displayed reply is limited to a short excerpt for 12 seconds. The app keeps up to 60 messages in memory.
+- Local speech recognition sends completed text to the thread. Audio stays on the device. Live speech skips manual transcript review. A bounded buffer keeps recording independent of transcription. Overload stops capture instead of silently dropping part of a request.
+- The model can stay quiet, answer, display a card or do the work. Incomplete thoughts and overheard conversation should produce a quiet response. This decision depends on the selected model. It can misinterpret speech or background voices.
+- The first request of a new chat starts a persistent No project thread and carries Dive’s standing instructions along. No setup turn is needed.
+- Delulu follows the actual run IDs in the thread. A repeated request after a lost connection carries the same ID, so T3 never starts it twice. Check T3 before retrying uncertain deliveries.
+- The instructions forbid deleting, overwriting, publishing, buying or messaging anyone unless you asked for it. This is a model instruction, not a sandbox: the thread runs with Full access and never asks for approval. If the model still asks something in T3 Code itself, Dive links to it. The desktop shows a short excerpt of a reply for 12 seconds. The app keeps up to 60 messages in memory.
 
-T3 and the selected providers receive conversation text, jobs and results, and can keep their histories. The local client accepts only loopback HTTP and uses OAuth with PKCE. With **Remember sign-in in my keyring** enabled, Delulu stores the bearer token through Secret Service (`secret-tool` from `libsecret`). Only the local address, T3 environment ID and a random keyring reference go in `delulu-talks/dive-connection.json`. Delulu tries the saved grant automatically for the matching installation and address. It waits for T3 to start, and a T3 restart does not end the connection. A locked keyring, expired grant or changed installation may require another sign-in. If storage is unavailable or turned off, sign-in lasts until Delulu quits. Model choices, effort and pause length are saved in `delulu-talks/dive-models.json` in the user config directory. **New chat** or a model change starts fresh threads on the next request. Ending Dive alone keeps thread IDs for reuse. Disconnecting removes the saved reference and requests keyring deletion and token revocation. T3 must be running to use the connection.
+T3 and the selected providers receive conversation text, jobs and results, and can keep their histories. The local client accepts only loopback HTTP and uses OAuth with PKCE. With **Remember sign-in in my keyring** enabled, Delulu stores the bearer token through Secret Service (`secret-tool` from `libsecret`). Only the local address, T3 environment ID and a random keyring reference go in `delulu-talks/dive-connection.json`. Delulu tries the saved grant automatically for the matching installation and address. It waits for T3 to start, and a T3 restart does not end the connection. A locked keyring, expired grant or changed installation may require another sign-in. If storage is unavailable or turned off, sign-in lasts until Delulu quits. The model, its effort and the pause length are saved in `delulu-talks/dive-models.json` in the user config directory. **New chat** or a model change starts a fresh thread on the next request. Ending Dive alone keeps the thread for reuse. Disconnecting removes the saved reference and requests keyring deletion and token revocation. T3 must be running to use the connection.
 
 ## Other ways to use Dive
 
 | Command | Effect |
 | --- | --- |
-| `delulu-talks --dive-live` | Toggle continuous listening with an approved T3 connection, configured models and a visible desktop pearl. |
+| `delulu-talks --dive-live` | Toggle continuous listening with an approved T3 connection, a chosen model and a visible desktop pearl. |
 | `delulu-talks --dive` | Toggle a one-shot recording for review, or stop live listening if active. |
 | `delulu-talks --dive-check` | Start or reuse a session and check local work. |
 | `delulu-talks --end-dive` | End the session without raising the window. |
@@ -63,10 +74,10 @@ Without T3, try `save draft Call Alex tomorrow`, `action items We will book the 
 - The installed T3 server binary in a disposable profile accepted the native client's OAuth flow and MCP version 2025-06-18. Its catalog returned four Codex and six Claude models. No user account authorization or live thread message was needed for that check.
 - Assisted sign-in ran against the installed T3 binary in a disposable profile with a simulated browser decision, a private Niri clipboard and a temporary Secret Service keyring. Supervised and Auto both reopened without another browser approval. Read only was rejected before model selection. Disconnect removed the keyring item. Cancelling preserved a newer clipboard selection. The connection and model dialogs were exercised at 980 × 620 and 1180 × 760 with simulated IPC.
 - The nightly T3 CLI from December 26 refused the database owned by the December 23 server. The matching CLI passed a read-only live check. The older server and CLI passed assisted pairing with a disposable database and private clipboard.
-- A private Niri and PipeWire session with generated speech, Parakeet, a test webview and a scripted MCP server exercised two successive utterances. Silence sent nothing. The first scripted reply stayed quiet. The second simulated a direct send by adding a new run to Actions. Delulu discovered it, sent the result to Conversation and displayed a card. The server saw no duplicate submission from Delulu. CLI Stop all released the virtual microphone. This verifies the routing mechanism. It does not measure a provider's judgment or room acoustics.
-- A private Niri, PipeWire and installed T3 server covered the approval-free flow. One press from a closed session opened the pearl and microphone. Dictation paused listening and it resumed afterwards. Stop all during that pause kept the microphone off. A lost T3 session was reopened without repeating the message. Actions launched with Full access. The one-time code was copied, replaced and copied again, an Auto approval was refused, a Full access approval was accepted and the code then left the clipboard.
+- A private Niri and PipeWire session with generated speech, Parakeet and a scripted T3 server exercised the single chat: settings with two models became one, a message sent while a turn was starting was merged without an error, a steered question was answered halfway, and **Stop this job** went through before the next request was sent. A queued transcription was announced without a model turn. Dictation paused and resumed listening, a lost T3 session was reopened, and Stop all took back the waiting request before it interrupted the running one and released the microphone. This verifies the mechanism, not a provider’s judgment or room acoustics.
+- A private Niri, PipeWire and installed T3 server covered the approval-free flow. One press from a closed session opened the pearl and microphone. Dictation paused listening and it resumed afterwards. Stop all during that pause kept the microphone off. A lost T3 session was reopened without repeating the message. The thread launched with Full access. The one-time code was copied, replaced and copied again, an Auto approval was refused, a Full access approval was accepted and the code then left the clipboard.
 - Run `cargo test --locked -p delulu-audio -p delulu-dive -p delulu-talks -p delulu-pill -p delulu-daemon -p delulu-computer` and `bun test ui`. After a Linux build run `python3 crates/pill/tests/dive_niri.py --app target/release` and `python3 scripts/test-dive-speech.py` for the desktop and one-shot speech checks. The latter requires installed Parakeet Ultra Q8 and Supertonic models.
 
-The approval-free build passed 435 Rust tests (7 ignored, the four llama.cpp crates not run) and 65 UI tests. Its release binaries passed the desktop and one-shot speech checks, and the Arch, DEB and RPM packages passed inspection. The user's own T3 sign-in was not part of these checks.
+The single-chat build passed 452 Rust tests (8 ignored, the four llama.cpp crates left to CI) and 64 UI tests. Its release binaries passed the desktop, pointer and one-shot speech checks, and the Arch, DEB and RPM packages passed inspection. The model configured on this computer (Gemini Helium, medium) got Dive’s instructions with a misheard spoken request in a private Niri and drew a cat in Kleki in about two minutes. With a read-only file system it also stayed quiet on overheard speech, ignored a quoted instruction to delete files and asked before clearing “old stuff”. The user's own T3 sign-in was not part of these checks.
 
 The Talks hotkey build passed 433 Rust tests across 19 packages (7 ignored) and 60 UI tests. Strict Clippy, TypeScript, formatting and the web build passed. Isolated Niri verified intentional focus by window ID and title, click-through overlays, hidden startup and stop. Release one-shot speech staged a local transcript without submitting it. Arch, DEB and RPM packages passed inspection. Live provider decisions, messaging a real thread, the physical microphone and macOS remain untested.

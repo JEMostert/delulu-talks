@@ -1,5 +1,4 @@
-//! What the talking model may do: say something, show a card, hand a job to
-//! the worker, or stop it. Display other text as a silent caption.
+//! What a message from the model shows: a silent caption, a card, or nothing.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,9 +15,7 @@ pub struct Card {
 #[derive(Debug, Default, PartialEq)]
 pub struct Reply {
     pub say: String,
-    pub task: Option<String>,
     pub card: Option<Card>,
-    pub stop: bool,
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -114,11 +111,6 @@ impl Reply {
             }
             let body = body.join("\n");
             match kind.as_str() {
-                "task" if !body.trim().is_empty() && body.len() <= 6000 => {
-                    out.task = Some(body.trim().into())
-                }
-                "task" => {}
-                "stop" => out.stop = true,
                 "card" => out.card = card(&body),
                 _ => {
                     say.push_str(&body);
@@ -128,11 +120,7 @@ impl Reply {
         }
         out.say = clip(&caption(&say), 4000);
         if out.say.is_empty() {
-            out.say = match (&out.task, &out.card) {
-                (Some(_), _) => "On it.".into(),
-                (_, Some(card)) => card.title.clone(),
-                _ => String::new(),
-            };
+            out.say = out.card.as_ref().map_or(String::new(), |c| c.title.clone());
         }
         out
     }
@@ -143,26 +131,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn splits_text_from_jobs_cards_and_stop() {
+    fn splits_text_from_cards() {
         let r = Reply::parse(
-            "**On it**, opening that.\n```task\nOpen the thread\nnamed Niri.\n```\n```card\n{\"title\":\"Tests\",\"rows\":[[\"Passed\",12],[\"Failed\",null]],\"bars\":[[\"a\",2],[\"b\",-1]]}\n```",
+            "**Done**, both pass.\n```card\n{\"title\":\"Tests\",\"rows\":[[\"Passed\",12],[\"Failed\",null]],\"bars\":[[\"a\",2],[\"b\",-1]]}\n```",
         );
-        assert_eq!(r.say, "On it, opening that.");
-        assert_eq!(r.task.as_deref(), Some("Open the thread\nnamed Niri."));
+        assert_eq!(r.say, "Done, both pass.");
         let card = r.card.unwrap();
         assert_eq!(card.rows, [("Passed".into(), "12".into())]);
         assert_eq!(card.bars, [("a".into(), 2.)]);
-        assert!(Reply::parse("Stopping.\n```stop\n```").stop);
-        assert_eq!(Reply::parse("```task\nGo"), Reply::default());
+        assert_eq!(Reply::parse("```card\n{"), Reply::default());
         assert_eq!(Reply::parse("[quiet]"), Reply::default());
     }
 
     #[test]
-    fn broken_or_empty_blocks_do_nothing() {
+    fn broken_or_empty_cards_do_nothing() {
         for text in [
             "Hi\n```card\nnot json\n```",
             "Hi\n```card\n{\"title\":\"x\"}\n```",
-            "Hi\n```task\n\n```",
         ] {
             assert_eq!(
                 Reply::parse(text),
@@ -172,8 +157,6 @@ mod tests {
                 }
             );
         }
-        // The word alone, as speech, is not a command.
-        assert!(!Reply::parse("I can stop the task for you.").stop);
         let long = format!("Hi\n```card\n{{\"text\":\"{}\"}}\n```", "é".repeat(900));
         assert_eq!(Reply::parse(&long).card.unwrap().text.chars().count(), 420);
     }

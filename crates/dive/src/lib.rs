@@ -6,6 +6,6 @@ mod reply;
 mod t3;
 pub use auth::{connect, connect_with, discover, local_endpoint, resume, runtime, Runtime, ACCESS};
 pub use reply::{Card, Reply};
-pub use t3::{Choice, Client, Fault, Launch, Provider, Run, Update};
+pub use t3::{Choice, Client, Fault, Launch, Model, Progress, Provider, Run, Said, Update};
 
 pub type Result<T> = std::result::Result<T, String>;

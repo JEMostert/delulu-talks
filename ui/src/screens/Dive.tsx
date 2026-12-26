@@ -4,7 +4,6 @@ import { Icon, type IconName } from "../components/Icon";
 import {
   byteLength,
   hasChat,
-  hasQuestion,
   isReady,
   isRecording,
   localCommand,
@@ -37,7 +36,7 @@ const steps: Record<
   reconnect: { label: "Reconnect", op: "retry" },
   reconnecting: { label: "Reconnecting…" },
   signin: { label: "Continue sign-in" },
-  models: { label: "Choose models" },
+  model: { label: "Choose a model" },
   listen: { label: "Start listening", icon: "mic", op: "continuous" },
   stop: { label: "Stop listening" },
   finish: { label: "Finish and check", icon: "check" },
@@ -107,8 +106,8 @@ function words(
           ? "Your code is no longer on the clipboard. Copy it again."
           : "Approve Delulu in your browser to finish.",
       ];
-    case "models":
-      return ["You’re connected", "Choose who talks and who does the work."];
+    case "model":
+      return ["You’re connected", "Choose the model that talks and works."];
   }
   if (live)
     return [
@@ -132,15 +131,14 @@ function Stage({ state, session, setDialog, launch, opening }: ViewProps) {
     state.status?.phase === "recording" ||
     state.status?.phase === "transcribing";
   const writing =
-    pending === "finish" ||
-    (session.phase === "thinking" && !session.companionBusy && !session.busy);
+    pending === "finish" || (session.phase === "thinking" && !session.busy);
   const [title, line] = writing
     ? ["Writing it down", "Your words appear below for you to check."]
     : words(session, step, dictating, opening);
   const primary = steps[step];
   const run = () => {
     if (step === "launch") launch();
-    else if (step === "connect" || step === "signin" || step === "models")
+    else if (step === "connect" || step === "signin" || step === "model")
       setDialog("connect");
     else if (step === "stop") void act({ op: "cancel" });
     else if (step === "finish") void act({ op: "finish" });
@@ -239,18 +237,17 @@ function Stage({ state, session, setDialog, launch, opening }: ViewProps) {
 /** The job at hand, next to the conversation, with the way to stop it. */
 function Progress({ state, session }: Props & { session: DiveSnapshot }) {
   const { act, pending } = state.dive;
-  const question = hasQuestion(session);
+  const { question, waiting } = session;
   const text = question
     ? "Waiting for your answer in T3 Code"
-    : session.companionBusy
-      ? session.busy
-        ? "Working, and reading your message"
-        : "Thinking"
-      : session.busy || session.phase === "working"
-        ? "Working on it"
-        : pending === "send"
-          ? "Sending"
-          : "";
+    : session.note ||
+      (session.phase === "thinking"
+        ? "Thinking"
+        : session.busy || session.phase === "working"
+          ? "Working on it"
+          : pending === "send"
+            ? "Sending"
+            : "");
   if (!text) return null;
   return (
     <div className={question ? "dive-progress question" : "dive-progress"}>
@@ -259,7 +256,10 @@ function Progress({ state, session }: Props & { session: DiveSnapshot }) {
         <i />
         <i />
       </span>
-      {text}
+      <span className="dive-note">{text}</span>
+      {waiting > 0 && (
+        <span className="dive-waiting-count">{waiting} waiting</span>
+      )}
       {session.busy && (
         <button
           className="button small"
@@ -267,7 +267,7 @@ function Progress({ state, session }: Props & { session: DiveSnapshot }) {
           onClick={() => void act({ op: "halt" })}
         >
           <span className="voice-stop" aria-hidden="true" />
-          Stop this job
+          {waiting > 0 ? "Stop all jobs" : "Stop this job"}
         </button>
       )}
     </div>
@@ -426,7 +426,6 @@ export function Dive({ state }: Props) {
     if (!next || next.error) setOpening(false);
   };
   const chat = hasChat(session);
-  const busy = session.busy || session.companionBusy;
   const ready = isReady(session);
   const composing = ready || chat || offline || !!draft || isRecording(session);
   const view: ViewProps = {
@@ -440,16 +439,19 @@ export function Dive({ state }: Props) {
     <div className="screen work dive">
       <header className="screen-head">
         <h1>Dive</h1>
-        {chat && !session.continuous && !busy && !isRecording(session) && (
-          <button
-            className="button small"
-            disabled={Boolean(pending || state.stopping)}
-            onClick={() => void act({ op: "forget" })}
-          >
-            <Icon name="plus" size={16} />
-            New chat
-          </button>
-        )}
+        {chat &&
+          !session.continuous &&
+          !session.busy &&
+          !isRecording(session) && (
+            <button
+              className="button small"
+              disabled={Boolean(pending || state.stopping)}
+              onClick={() => void act({ op: "forget" })}
+            >
+              <Icon name="plus" size={16} />
+              New chat
+            </button>
+          )}
         {session.active && (
           <button
             className="button small"

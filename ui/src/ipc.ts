@@ -262,8 +262,7 @@ export type DiveChoice = {
   options: Record<string, string>;
 };
 export type DiveProfile = {
-  conversation: DiveChoice;
-  action: DiveChoice;
+  choice: DiveChoice;
   pauseMs: number;
 };
 export type DiveProvider = {
@@ -340,20 +339,22 @@ export type DiveSnapshot = {
   restoring: boolean;
   keyring: boolean;
   endpoint: string;
-  main: string | null;
-  companion: string | null;
+  /** The one T3 Code thread behind this chat. */
+  thread: string | null;
   busy: boolean;
+  /** Requests lined up behind the current one, at most 16. */
+  waiting: number;
+  /** What the model last wrote about the work in progress. */
+  note: string;
+  /** It asked something in T3 Code itself. */
+  question: boolean;
   asked: string;
-  companionBusy: boolean;
   continuous: boolean;
   /** Dictation has the microphone. Listening resumes by itself. */
   paused: boolean;
   providers: DiveProvider[];
   profile: DiveProfile | null;
   messages: { user: boolean; text: string; card: DiveCard | null }[];
-  mainApproval: boolean;
-  companionApproval: boolean;
-
   card: { title: string; rows: { label: string; value: string }[] } | null;
 };
 export const dive = (request: DiveRequest) =>

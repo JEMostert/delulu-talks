@@ -29,7 +29,7 @@ Delulu brings local dictation, voice replies, music and an Assistant into one ap
 
 ## What it does
 
-- **[Dive](docs/dive.md)** brings a single voice-reactive pearl to the top of a compatible Wayland desktop. Ask about your tasks, save a draft or make a checklist. Choose separate conversation and action models in Dive. A pause ends each spoken thought, and the conversation model decides when to act.
+- **[Dive](docs/dive.md)** brings a single voice-reactive pearl to the top of a compatible Wayland desktop. Talk to it and it answers on screen or does the job, with a visible pointer in your own browser and apps on Niri. One chat with one model from T3 Code handles everything, and you can line up more requests while it works.
 - **[Delulu MCP](docs/delulu-mcp.md)** gives a local host scoped access to Tasks and Computer alongside the CLI. The default grant reports service status only.
 - **[Assistant and Tasks](docs/assistant.md)** let you review a spoken or typed request before sending it to the local queue. Save a draft, extract possible commitments, transcribe a meeting or run a trusted Cargo project's tests. A meeting report waits for successful tests and transcription.
 - **[Computer on Niri](docs/niri-computer.md)** shows open windows and can capture a selected window once. Independent agent input stays disabled until the compositor can guarantee that human interaction takes priority.

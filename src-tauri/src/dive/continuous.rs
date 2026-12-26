@@ -40,7 +40,7 @@ pub(super) fn start(app: &AppHandle, d: &Dive, epoch: u64) -> Result<()> {
             .view
             .profile
             .as_ref()
-            .ok_or("Connect T3 and choose both models first.")?
+            .ok_or("Connect T3 and choose a model first.")?
             .pause_ms;
         s.view.error.clear();
         s.view.transcript.clear();

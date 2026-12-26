@@ -118,8 +118,25 @@ pub enum Update {
     Working,
     /// T3 is waiting for a permission or an answer from the user.
     Approval,
-    Complete(String),
+    Complete,
+    /// It never started: T3 handed this message to the turn before it.
+    Merged,
     Failed(String),
+}
+/// What a thread shows about one run.
+#[derive(Debug)]
+pub struct Progress {
+    pub update: Update,
+    /// Everything the agent wrote in it so far, in order.
+    pub said: Vec<Said>,
+    /// Every unfinished run in the thread, oldest first.
+    pub active: Vec<Run>,
+}
+/// One finished message from the agent.
+#[derive(Debug, PartialEq)]
+pub struct Said {
+    pub id: String,
+    pub text: String,
 }
 
 /// One provider instance, model and its options, as T3 names them.
@@ -297,7 +314,8 @@ impl Client {
             .await?;
         Ok((run(&v)?, v["link"].as_str().unwrap_or_default().into()))
     }
-    /// Starts a turn, or steers the one in progress.
+    /// Starts a turn, or hands the message to the one in progress. T3 queues it
+    /// as its own turn when the provider cannot take it halfway.
     pub async fn send(&self, thread: &str, message: &str, request: &str) -> Result<Run> {
         let v = self
             .call(
@@ -310,16 +328,8 @@ impl Client {
             .filter(|r| r.thread == thread)
             .ok_or(Fault::Protocol)
     }
-    pub async fn configure(&self, thread: &str, choice: &Choice) -> Result<()> {
-        self.call(
-            "t3_thread_configure",
-            json!({"threadId":thread,"modelSelection":choice.selection()}),
-        )
-        .await
-        .map(drop)
-    }
     /// Returns as soon as the run ends, or its state after about a second.
-    pub async fn wait(&self, run: &Run) -> Result<Update> {
+    pub async fn wait(&self, run: &Run) -> Result<Progress> {
         self.call(
             "t3_thread_wait",
             json!({"threadId":run.thread,"runId":run.id,"timeoutMs":1200}),
@@ -330,31 +340,10 @@ impl Client {
         let v = self
             .call(
                 "t3_thread_read",
-                json!({"threadId":run.thread,"limit":20,"runLimit":10,"maxCharsPerItem":6000}),
+                json!({"threadId":run.thread,"limit":40,"runLimit":20,"maxCharsPerItem":6000}),
             )
             .await?;
         parse_update(&v, run)
-    }
-    /// Observe the real run started by Conversation via t3_thread_send.
-    /// The agent's prose is never a receipt or a reason to resend a job.
-    pub async fn latest(&self, thread: &str) -> Result<Run> {
-        let v = self
-            .call(
-                "t3_thread_read",
-                json!({"threadId":thread,"limit":1,"runLimit":1,"maxCharsPerItem":128}),
-            )
-            .await?;
-        latest_run(thread, &v)
-    }
-    pub async fn exists(&self, thread: &str) -> Result<bool> {
-        match self
-            .call("t3_thread_read", json!({"threadId":thread,"limit":1}))
-            .await
-        {
-            Ok(v) => Ok(v["thread"]["archived"] != true),
-            Err(Fault::Declined(_)) => Ok(false),
-            Err(e) => Err(e),
-        }
     }
     pub async fn interrupt(&self, run: &Run) -> Result<()> {
         self.call(
@@ -364,6 +353,21 @@ impl Client {
         )
         .await
         .map(drop)
+    }
+    /// Take back a message that waits for the current turn. False once it left
+    /// T3's queue, because then only an interrupt can stop it.
+    pub async fn withdraw(&self, run: &Run) -> Result<bool> {
+        match self
+            .call(
+                "t3_queue",
+                json!({"action":"cancel","threadId":run.thread,"queuedRunId":run.id}),
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(Fault::Declined(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
     pub async fn revoke(&self) {
         let Some(url) = self.url.join("/oauth/mcp/revoke").ok() else {
@@ -381,16 +385,6 @@ impl Client {
     }
 }
 
-fn latest_run(thread: &str, v: &Value) -> Result<Run> {
-    let id = v["recentRuns"][0]["runId"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or(Fault::Protocol)?;
-    Ok(Run {
-        thread: thread.into(),
-        id: id.into(),
-    })
-}
 fn run(v: &Value) -> Result<Run> {
     let key = |field: &str| {
         v[field]
@@ -463,48 +457,77 @@ fn label(id: &str) -> String {
     out
 }
 
-fn parse_update(v: &Value, run: &Run) -> Result<Update> {
+fn parse_update(v: &Value, run: &Run) -> Result<Progress> {
     let recent = v["recentRuns"].as_array().ok_or(Fault::Protocol)?;
+    let active = recent
+        .iter()
+        .rev()
+        .filter(|r| {
+            matches!(
+                r["status"].as_str(),
+                Some("waiting" | "preparing" | "queued" | "starting" | "running")
+            )
+        })
+        .filter_map(|r| {
+            Some(Run {
+                thread: run.thread.clone(),
+                id: r["runId"].as_str()?.into(),
+            })
+        })
+        .collect();
+    // Never show tool logs, system messages, prompts or replies from other
+    // turns. T3 returns the messages in position order.
+    let said: Vec<_> = v["items"]
+        .as_array()
+        .ok_or(Fault::Protocol)?
+        .iter()
+        .filter(|i| {
+            i["runId"] == run.id
+                && i["createdBy"] == "agent"
+                && i["type"] == "assistant_message"
+                && i["status"] == "completed"
+                && i["visibility"] == "local"
+        })
+        .filter_map(|i| {
+            let text = i["text"].as_str().filter(|s| !s.trim().is_empty())?;
+            let id = i["itemId"].as_str().filter(|s| !s.is_empty())?;
+            Some(Said {
+                id: id.into(),
+                text: text.into(),
+            })
+        })
+        .collect();
     let Some(current) = recent.iter().find(|r| r["runId"] == run.id) else {
-        return Ok(Update::Failed("T3 Code no longer lists this work.".into()));
+        return Ok(Progress {
+            update: Update::Failed("T3 Code no longer lists this work.".into()),
+            said,
+            active,
+        });
     };
-    match current["status"].as_str() {
-        Some("waiting") => Ok(Update::Approval),
+    let update = match current["status"].as_str() {
+        Some("waiting") => Update::Approval,
         Some("preparing" | "queued" | "starting" | "running") => {
-            Ok(if v["thread"]["pendingRequestCount"].as_u64() > Some(0) {
+            if v["thread"]["pendingRequestCount"].as_u64() > Some(0) {
                 Update::Approval
             } else {
                 Update::Working
-            })
-        }
-        Some("completed") => {
-            // Never show tool logs, system messages, prompts or replies from
-            // earlier turns. T3 returns the messages in position order.
-            let reply = v["items"]
-                .as_array()
-                .ok_or(Fault::Protocol)?
-                .iter()
-                .rev()
-                .find(|i| {
-                    i["runId"] == run.id
-                        && i["createdBy"] == "agent"
-                        && i["type"] == "assistant_message"
-                        && i["status"] == "completed"
-                        && i["visibility"] == "local"
-                        && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
-                });
-            match reply.and_then(|i| i["text"].as_str()) {
-                Some(text) => Ok(Update::Complete(text.into())),
-                None => Ok(Update::Failed(
-                    "I couldn't read the result. Check T3 before retrying.".into(),
-                )),
             }
         }
-        Some("failed" | "cancelled" | "interrupted" | "rolled_back") => Ok(Update::Failed(
+        Some("completed") if said.is_empty() => {
+            Update::Failed("I couldn't read the result. Check T3 before retrying.".into())
+        }
+        Some("completed") => Update::Complete,
+        Some("cancelled") if !current["startedAt"].is_string() => Update::Merged,
+        Some("failed" | "cancelled" | "interrupted" | "rolled_back") => Update::Failed(
             "The work stopped before it finished. Some of it may already be done.".into(),
-        )),
-        _ => Err(Fault::Protocol),
-    }
+        ),
+        _ => return Err(Fault::Protocol),
+    };
+    Ok(Progress {
+        update,
+        said,
+        active,
+    })
 }
 
 #[cfg(test)]
@@ -532,8 +555,28 @@ mod tests {
             id: "r".into(),
         };
         let mut v = json!({"thread":{"pendingRequestCount":0},"recentRuns":[{"runId":"r","status":"running"}],"items":[]});
-        assert_eq!(parse_update(&v, &run), Ok(Update::Working));
+        assert_eq!(parse_update(&v, &run).unwrap().update, Update::Working);
         v["thread"]["pendingRequestCount"] = json!(1);
-        assert_eq!(parse_update(&v, &run), Ok(Update::Approval));
+        assert_eq!(parse_update(&v, &run).unwrap().update, Update::Approval);
+    }
+
+    #[test]
+    fn a_message_t3_merged_into_the_running_turn_is_not_a_failure() {
+        let run = |id: &str| Run {
+            thread: "t".into(),
+            id: id.into(),
+        };
+        let mut v = json!({"recentRuns":[
+            {"runId":"c","status":"queued","startedAt":null},
+            {"runId":"b","status":"cancelled","startedAt":null},
+            {"runId":"a","status":"running","startedAt":"now"}],"items":[]});
+        let progress = parse_update(&v, &run("b")).unwrap();
+        assert_eq!(progress.update, Update::Merged);
+        assert_eq!(progress.active, [run("a"), run("c")]);
+        v["recentRuns"][1]["startedAt"] = json!("now");
+        assert!(matches!(
+            parse_update(&v, &run("b")).unwrap().update,
+            Update::Failed(_)
+        ));
     }
 }

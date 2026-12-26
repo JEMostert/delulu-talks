@@ -455,6 +455,19 @@
 .dive-progress .button {
   margin-left: auto;
 }
+.dive-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dive-waiting-count {
+  flex: none;
+  color: var(--ink-3, var(--ink-2));
+  font-weight: 480;
+}
+.dive-progress .button {
+  flex: none;
+}
 .dive-progress.question {
   color: var(--amber-ink);
 }

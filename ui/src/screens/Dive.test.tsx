@@ -1,24 +1,13 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  byteLength,
-  emptyChoice,
-  localCommand,
-  maxBytes,
-  nextStep,
-  pickModel,
-} from "../dive";
-import type { DiveProvider, DiveSnapshot } from "../ipc";
+import { byteLength, localCommand, maxBytes, nextStep } from "../dive";
+import type { DiveSnapshot } from "../ipc";
 import { pearlTarget } from "../pearl/model";
 import type { AppState } from "../state";
 import { Dive } from "./Dive";
 
 const choice = { instance: "fixture", model: "voice", options: {} };
-const profile = {
-  conversation: choice,
-  action: { ...choice, model: "action" },
-  pauseMs: 1200,
-};
+const profile = { choice, pauseMs: 1200 };
 const session: DiveSnapshot = {
   active: false,
   phase: "off",
@@ -33,12 +22,12 @@ const session: DiveSnapshot = {
   continuous: false,
   paused: false,
   messages: [],
-  mainApproval: false,
-  companionApproval: false,
+  question: false,
   card: null,
   error: "",
   busy: false,
-  companionBusy: false,
+  waiting: 0,
+  note: "",
   connecting: false,
   assisted: true,
   approvalSeconds: null,
@@ -50,8 +39,7 @@ const session: DiveSnapshot = {
   keyring: true,
   t3: true,
   endpoint: "http://127.0.0.1:5133/mcp",
-  main: null,
-  companion: null,
+  thread: null,
 };
 const live: Partial<DiveSnapshot> = {
   active: true,
@@ -80,13 +68,13 @@ test("one next step from a closed T3 Code to listening", () => {
     "reconnecting",
   );
   expect(step({ ...away, saved: true })).toBe("reconnect");
-  expect(step({ profile: null })).toBe("models");
+  expect(step({ profile: null })).toBe("model");
   // A T3 Code that Delulu cannot detect still works once signed in.
   expect(step({ running: false })).toBe("listen");
   expect(step(live)).toBe("stop");
   expect(step({ ...live, paused: true, phase: "idle" })).toBe("stop");
   expect(step({ ...live, continuous: false })).toBe("finish");
-  expect(step({ ...live, companionApproval: true })).toBe("question");
+  expect(step({ ...live, question: true })).toBe("question");
 });
 
 test("you can type or listen before a session starts", () => {
@@ -121,7 +109,19 @@ test("the microphone and the running job are always visible", () => {
   });
   expect(working).toContain("Stop listening");
   expect(working).toContain("Stop this job");
-  const asking = render({ ...live, mainApproval: true, messages: [message] });
+  expect(working).toContain("Working on it");
+  const queued = render({
+    ...live,
+    phase: "working",
+    busy: true,
+    waiting: 3,
+    note: "Opening Kleki",
+    messages: [message],
+  });
+  expect(queued).toContain("Opening Kleki");
+  expect(queued).toContain("3 waiting");
+  expect(queued).toContain("Stop all jobs");
+  const asking = render({ ...live, question: true, messages: [message] });
   expect(asking).toContain("Open the question");
   expect(asking).toContain("Stop listening");
   expect(asking).not.toMatch(/approv/i);
@@ -135,41 +135,6 @@ test("a dismissed error leaves a calm screen", () => {
   };
   expect(render(failed)).toContain("Something went wrong");
   expect(render(failed, { error: "" })).not.toContain("Something went wrong");
-});
-
-test("the first model fills the other role and never replaces a choice", () => {
-  const effort = { id: "effort", values: ["low", "high"], default: null };
-  const providers: DiveProvider[] = [
-    {
-      id: "p",
-      name: "P",
-      models: [
-        { id: "a", label: "A", effort },
-        { id: "b", label: "B", effort: null },
-      ],
-    },
-  ];
-  const empty = {
-    conversation: emptyChoice,
-    action: emptyChoice,
-    pauseMs: 1200,
-  };
-  const a = { instance: "p", model: "a" };
-  const both = pickModel(empty, "action", a, providers);
-  expect(both.action.options).toEqual({});
-  expect(both.conversation).toEqual({ ...a, options: { effort: "low" } });
-  const next = pickModel(
-    both,
-    "conversation",
-    { instance: "p", model: "b" },
-    providers,
-  );
-  expect(next.conversation).toEqual({
-    instance: "p",
-    model: "b",
-    options: {},
-  });
-  expect(next.action).toEqual(both.action);
 });
 
 test("only explicit local commands run and multiline text survives", () => {

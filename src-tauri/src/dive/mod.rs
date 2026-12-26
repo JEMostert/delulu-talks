@@ -7,11 +7,12 @@ mod pairing;
 mod threads;
 
 use crate::assistant;
-use delulu_dive::{Card, Choice, Client, Provider, Result, Run};
+use delulu_dive::{Card, Choice, Client, Provider, Result};
 pub(crate) use media::{meter, preempt, resume_after};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
+    collections::HashSet,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -56,8 +57,7 @@ pub(crate) enum Request {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Profile {
-    conversation: Choice,
-    action: Choice,
+    choice: Choice,
     pause_ms: u32,
 }
 
@@ -86,10 +86,14 @@ pub(crate) struct Snapshot {
     providers: Vec<Provider>,
     card: Option<local::Card>,
     error: String,
+    /// A request is being handled.
     busy: bool,
-    companion_busy: bool,
-    main_approval: bool,
-    companion_approval: bool,
+    /// Requests lined up behind it.
+    waiting: usize,
+    /// What the model last wrote about the work in progress.
+    note: String,
+    /// The model asked something in T3 Code itself.
+    question: bool,
     connecting: bool,
     assisted: bool,
     approval_seconds: Option<u64>,
@@ -101,8 +105,7 @@ pub(crate) struct Snapshot {
     restoring: bool,
     t3: bool,
     endpoint: String,
-    main: Option<String>,
-    companion: Option<String>,
+    thread: Option<String>,
 }
 
 #[derive(Default)]
@@ -111,9 +114,7 @@ struct State {
     epoch: u64,
     voice_id: u64,
     hearing: bool,
-    lanes: [std::collections::VecDeque<threads::Turn>; 2],
-    work_id: u64,
-    worker_run: Option<Run>,
+    work: threads::Work,
     listening: bool,
     transcribing: bool,
     overlay: Option<AbortHandle>,
@@ -123,9 +124,10 @@ struct State {
     code: Option<Arc<pairing::Code>>,
     approval_started: Option<Instant>,
     t3: Option<Arc<Client>>,
-    runs: [Option<Run>; 2],
-    approvals: [bool; 2],
     local: Option<String>,
+    /// Local tasks Dive already reports on, and ones it waits for.
+    mine: HashSet<String>,
+    pending: HashSet<String>,
     caption: String,
     last_answer: Option<Instant>,
 }
@@ -144,16 +146,20 @@ impl State {
             "thinking"
         } else if !v.error.is_empty() {
             "error"
-        } else if self.approvals.contains(&true) || !v.transcript.is_empty() {
+        } else if v.question || !v.transcript.is_empty() {
             "attention"
+        } else if v.busy {
+            if self.work.fresh() && v.note.is_empty() {
+                "thinking"
+            } else {
+                "working"
+            }
         } else if self
             .last_answer
             .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
         {
             "done"
-        } else if v.companion_busy {
-            "thinking"
-        } else if v.busy || self.local.is_some() {
+        } else if self.local.is_some() {
             "working"
         } else if v.continuous {
             "listening"
@@ -168,8 +174,7 @@ impl State {
                 .approval_started
                 .map(|t| 300u64.saturating_sub(t.elapsed().as_secs())),
             code: self.code.as_ref().and_then(|c| c.status()),
-            main_approval: self.approvals[0],
-            companion_approval: self.approvals[1],
+            waiting: self.work.waiting(),
             ..self.view.clone()
         }
     }
@@ -193,9 +198,9 @@ impl State {
         }
         self.approval_started = None;
         self.code = None;
-        self.lanes = Default::default();
         self.local = None;
-        self.approvals = [false; 2];
+        self.mine.clear();
+        self.pending.clear();
         self.caption.clear();
         self.last_answer = None;
         let v = &mut self.view;
@@ -209,8 +214,7 @@ impl State {
             endpoint: std::mem::take(&mut v.endpoint),
             profile: v.profile.take(),
             providers: std::mem::take(&mut v.providers),
-            main: v.main.take(),
-            companion: v.companion.take(),
+            thread: v.thread.take(),
             captions: v.captions,
             ..Default::default()
         };
@@ -263,20 +267,15 @@ pub(crate) fn end(app: &AppHandle) {
     let Some(d) = app.try_state::<Dive>() else {
         return;
     };
-    let (voice, client, runs) = {
+    let voice = {
         let mut s = d.lock();
         let voice = s.clear_audio();
-        let mut runs = threads::queued_runs(&mut s);
-        runs.extend(std::mem::take(&mut s.runs).into_iter().flatten());
+        let runs = threads::abandon(&mut s);
+        threads::interrupt(app, &mut s, runs);
         s.reset();
-        (voice, s.t3.clone(), runs)
+        voice
     };
     media::cancel(app, voice);
-    if let Some(client) = client {
-        for run in runs {
-            threads::interrupt(app.clone(), client.clone(), run);
-        }
-    }
     let _ = app.emit("dive-changed", ());
 }
 
@@ -325,6 +324,7 @@ async fn start(app: &AppHandle, d: &Dive) -> Result<()> {
         s.view.active = true;
         s.view.error.clear();
         s.overlay = Some(tokio::spawn(media::overlay(app.clone(), epoch)).abort_handle());
+        tokio::spawn(local::watch(app.clone(), d.clone(), epoch));
     }
     let _ = app.emit("dive-changed", ());
     // In client mode another process receives lock and Stop all events.

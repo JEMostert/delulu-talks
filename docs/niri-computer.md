@@ -4,9 +4,9 @@ Open **Settings → Advanced tools → Computer** for a live list of windows. Se
 
 ## Requested navigation
 
-Dive can ask its action model to switch to a window or open a T3 thread through the installed `delulud` CLI. `delulud desktop windows` lists titles and IDs. `desktop focus ID` and `desktop go NAME` change the foreground window and check Niri's focus. If needed, `go` requests an installed application through its desktop entry. `desktop apps NAME` lists matches. `desktop open TARGET` requests a website, existing file or folder through its desktop handler.
+Dive can switch to a window or open a T3 thread through the installed `delulud` CLI. `delulud desktop windows` lists titles and IDs. `desktop focus ID` and `desktop go NAME` change the foreground window and check Niri's focus. If needed, `go` requests an installed application through its desktop entry. `desktop apps NAME` lists matches. `desktop open TARGET` requests a website, existing file or folder through its desktop handler.
 
-`delulud desktop thread LINK` converts a T3 thread link to the registered desktop deep link. The action model uses T3's search and send tools for finding a thread and sending explicitly requested messages. The CLI reports the focused T3 window. A matching title helps verify the result but cannot prove the selected thread ID. These commands involve no synthetic click, pointer motion or typing. These foreground operations may change your focus. The separate `--navigate` MCP grant allows the same actions, including access to window titles.
+`delulud desktop thread LINK` converts a T3 thread link to the registered desktop deep link. Dive's model uses T3's search and send tools for finding a thread and sending explicitly requested messages. The CLI reports the focused T3 window. A matching title helps verify the result but cannot prove the selected thread ID. These commands involve no synthetic click, pointer motion or typing. These foreground operations may change your focus. The separate `--navigate` MCP grant allows the same actions, including access to window titles.
 
 ## Local API and privacy
 
@@ -46,7 +46,7 @@ Enabling one GUI worker requires compositor-side ownership of the exact surface 
 ## Verification on Boran
 
 - `python3 crates/pill/tests/pointer_niri.py [SCALE]` (checked at 1 and 1.5) runs the pointer against a GTK window in a private Niri: exact clicks and drags, accents, emoji and shortcuts, marks, the user's mouse taking over mid-stroke, Stop all and a window change.
-- The Actions model configured on this computer (Gemini Helium, medium) received Dive's instructions and a misheard request in a private Niri with the installed Vivaldi and an empty profile. It opened a tab, went to Kleki, drew the cat shown in the Dive guide, undid parts it did not like and redrew them in about two and a half minutes.
+- The model configured on this computer (Gemini Helium, medium) received Dive's instructions and a misheard request in a private Niri with the installed Vivaldi and an empty profile. It opened a tab, went to Kleki, drew the cat shown in the Dive guide, undid parts it did not like and redrew them in about two and a half minutes.
 - `cargo test --locked -p delulu-computer --lib` passed nine tests, including malformed events, token invalidation, same-process focus, bounded buffers and color conversion. A private Wayland socket-pair fixture delivered fractional drag events and a button release on simulated mid-drag revocation.
 - `cargo test --locked -p delulu-computer --test nested -- --ignored` passed with stock Niri under private Xvfb, a temporary home and a private D-Bus session. Two synthetic GTK windows verified background capture, nonuniform PNG pixels, unchanged foreground focus and clipboard, gesture refusal, target loss and stop. Requires Niri, Xvfb, xauth, dbus-run-session, Zenity and wl-clipboard.
 - Strict Clippy passed for all targets of this crate. No live desktop input, live content capture or Mac testing was performed. The fixture and nested test establish protocol behavior only.

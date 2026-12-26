@@ -7,7 +7,6 @@ import {
   findModel,
   hasChat,
   isRecording,
-  pickModel,
 } from "../dive";
 import type { DiveChoice, DiveProfile, DiveSnapshot } from "../ipc";
 import type { AppState } from "../state";
@@ -297,16 +296,12 @@ function SignIn({
 }
 
 function ModelPicker({
-  label,
-  hint,
   session,
   value,
   disabled,
   onPick,
   onEffort,
 }: {
-  label: string;
-  hint: string;
   session: DiveSnapshot;
   value: DiveChoice;
   disabled: boolean;
@@ -321,8 +316,11 @@ function ModelPicker({
   const title = (text: string) => text[0].toUpperCase() + text.slice(1);
   return (
     <div className="dive-picker">
-      <label htmlFor={id}>{label}</label>
-      <p id={`${id}-hint`}>{hint}</p>
+      <label htmlFor={id}>Model</label>
+      <p id={`${id}-hint`}>
+        Talks with you and does the work. A fast one that can use tools feels
+        best.
+      </p>
       <div>
         <Select
           id={id}
@@ -350,7 +348,7 @@ function ModelPicker({
         {effort && effort.values.length > 0 && (
           <Select
             id={`${id}-effort`}
-            label={`${label} effort`}
+            label="Model effort"
             disabled={disabled}
             value={value.options[effort.id] ?? ""}
             onChange={(v) => onEffort(v ? { [effort.id]: v } : {})}
@@ -376,44 +374,33 @@ function Models({
 }: Omit<DialogProps, "close"> & { first: boolean; done?: () => void }) {
   const { act, pending } = state.dive;
   const saved = session.profile ?? {
-    conversation: emptyChoice,
-    action: emptyChoice,
+    choice: emptyChoice,
     pauseMs: 1200,
   };
   const [edited, setEdited] = useState<DiveProfile>();
   const profile = edited ?? saved;
   const id = useId();
   const locked = session.continuous || isRecording(session);
-  const busy = session.busy || session.companionBusy;
+  const { busy } = session;
   const off = !!pending || state.stopping || locked || busy;
   const dirty = !!edited && JSON.stringify(edited) !== JSON.stringify(saved);
-  const complete =
-    findModel(session.providers, profile.conversation) &&
-    findModel(session.providers, profile.action);
+  const complete = findModel(session.providers, profile.choice);
   if (!session.providers.length)
     return (
       <p>T3 Code has no models yet. Turn on a provider there, then return.</p>
     );
-  const picker = (role: "conversation" | "action") => ({
-    session,
-    value: profile[role],
-    disabled: off,
-    onPick: (picked: { instance: string; model: string }) =>
-      setEdited(pickModel(profile, role, picked, session.providers)),
-    onEffort: (options: Record<string, string>) =>
-      setEdited({ ...profile, [role]: { ...profile[role], options } }),
-  });
   return (
     <>
       <ModelPicker
-        label="Conversation"
-        hint="Follows what you say and writes the replies. Pick something fast."
-        {...picker("conversation")}
-      />
-      <ModelPicker
-        label="Actions"
-        hint="Does the work on your computer. Pick your most capable model."
-        {...picker("action")}
+        session={session}
+        value={profile.choice}
+        disabled={off}
+        onPick={(picked) =>
+          setEdited({ ...profile, choice: { ...picked, options: {} } })
+        }
+        onEffort={(options) =>
+          setEdited({ ...profile, choice: { ...profile.choice, options } })
+        }
       />
       {!first && (
         <div className="dive-setting">
@@ -445,7 +432,7 @@ function Models({
               : busy
                 ? "You can change these when Dive is done."
                 : first
-                  ? "You can change these later in Dive settings."
+                  ? "You can change this later in Dive settings."
                   : "A different model starts a new chat."}
           </p>
           {locked ? (
@@ -478,7 +465,7 @@ function Models({
   );
 }
 
-/** Sign in, wait for approval, then go straight to choosing models. */
+/** Sign in, wait for approval, then go straight to choosing a model. */
 export function Connect({
   state,
   session,
@@ -492,8 +479,8 @@ export function Connect({
   }, [done]);
   if (session.t3)
     return (
-      <Modal title="Choose your models" step="models" close={close}>
-        <p>You’re connected. Dive uses two models.</p>
+      <Modal title="Choose your model" step="model" close={close}>
+        <p>You’re connected. One last choice.</p>
         <Models state={state} session={session} first />
         <Problem state={state} />
       </Modal>
@@ -532,11 +519,7 @@ export function DiveSettings({
 }: DialogProps & { connect: () => void }) {
   const { act, pending } = state.dive;
   const locked = !!pending || state.stopping;
-  const busy =
-    session.continuous ||
-    isRecording(session) ||
-    session.busy ||
-    session.companionBusy;
+  const busy = session.continuous || isRecording(session) || session.busy;
   const dictating =
     state.status?.phase === "recording" ||
     state.status?.phase === "transcribing";
@@ -578,7 +561,7 @@ export function DiveSettings({
             Record
           </button>
         </div>
-        {(session.main || session.companion) && !hasChat(session) && (
+        {session.thread && !hasChat(session) && (
           <div className="dive-setting">
             <div>
               <b>Last chat</b>

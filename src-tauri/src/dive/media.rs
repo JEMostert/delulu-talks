@@ -163,7 +163,7 @@ fn cue(s: &State) -> String {
         .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
         && !s.listening
         && !s.transcribing
-        && !s.approvals.contains(&true)
+        && !s.view.question
         && s.view.error.is_empty();
     let label = if !s.view.captions {
         ""
@@ -176,6 +176,7 @@ fn cue(s: &State) -> String {
             "attention" => "I have a question in T3 Code",
             "thinking" if s.transcribing => "Transcribing",
             "thinking" => "Thinking",
+            "working" if !s.view.note.is_empty() => &s.view.note,
             "working" => "Working",
             "error" => "Check Dive for details",
             _ => "",
@@ -272,18 +273,22 @@ pub(super) async fn overlay(app: AppHandle, epoch: u64) {
 
 pub(super) fn answer(s: &mut State, text: &str) {
     s.last_answer = Some(Instant::now());
+    s.caption = line(text);
+}
+
+/// One line for the pearl, cut at a word.
+pub(super) fn line(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    s.caption = if line.chars().count() > 160 {
-        let start: String = line.chars().take(156).collect();
-        format!(
-            "{}…",
-            start
-                .rsplit_once(' ')
-                .map_or(start.as_str(), |(part, _)| part)
-        )
-    } else {
-        line
-    };
+    if line.chars().count() <= 160 {
+        return line;
+    }
+    let start: String = line.chars().take(156).collect();
+    format!(
+        "{}…",
+        start
+            .rsplit_once(' ')
+            .map_or(start.as_str(), |(part, _)| part)
+    )
 }
 
 #[cfg(test)]

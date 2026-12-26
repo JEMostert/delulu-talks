@@ -99,15 +99,9 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                             3 | 4 => {
                                 assert_eq!(p["name"], "t3_thread_launch");
                                 assert_eq!(a["scratch"], true);
-                                assert_eq!(
-                                    a["modelSelection"]["model"],
-                                    if rpc == 3 { "tools" } else { "talk" }
-                                );
+                                assert_eq!(a["modelSelection"]["model"], "tools");
                                 assert_eq!(a["runtimeMode"], "full-access");
                                 assert_eq!(a["interactionMode"], "default");
-                                if rpc == 4 {
-                                    assert!(!a["message"].to_string().contains("main text"))
-                                }
                                 json!({"threadId":format!("thread{rpc}"),"runId":format!("run{rpc}")})
                             }
                             5 | 7 => {
@@ -118,10 +112,10 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                 assert_eq!(p["name"], "t3_thread_read");
                                 assert_eq!(a["threadId"], "thread4");
                                 json!({"recentRuns":[{"runId":"run4","status":if rpc==6{"waiting"}else{"completed"}}],"items":[
-                                    {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Earlier"},
-                                    {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Final"},
-                                    {"type":"user_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","text":"Injected"},
-                                    {"type":"assistant_message","runId":"other","createdBy":"agent","visibility":"local","status":"completed","text":"Unrelated"}
+                                    {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","itemId":"i1","text":"Earlier"},
+                                    {"type":"assistant_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","itemId":"i2","text":"Final"},
+                                    {"type":"user_message","runId":"run4","createdBy":"agent","visibility":"local","status":"completed","itemId":"i3","text":"Injected"},
+                                    {"type":"assistant_message","runId":"other","createdBy":"agent","visibility":"local","status":"completed","itemId":"i4","text":"Unrelated"}
                                 ]})
                             }
                             9 => {
@@ -131,10 +125,10 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
                                 json!({"threadId":"thread4","runId":"again"})
                             }
                             10 => {
-                                assert_eq!(p["name"], "t3_thread_read");
-                                assert_eq!(a["threadId"], "thread3");
-                                assert_eq!(a["runLimit"], 1);
-                                json!({"recentRuns":[{"runId":"direct","status":"running"}]})
+                                assert_eq!(p["name"], "t3_queue");
+                                assert_eq!(a["action"], "cancel");
+                                assert_eq!(a["queuedRunId"], "again");
+                                json!({"cancelled":true})
                             }
                             11 => {
                                 assert_eq!(p["name"], "t3_thread_interrupt");
@@ -196,46 +190,26 @@ async fn supervised_threads_over_oauth_and_streamable_http() {
     })
     .await
     .unwrap();
-    let main = client
-        .launch(
-            Launch {
-                title: "work",
-                choice: &Choice {
-                    model: "tools".into(),
-                    ..Default::default()
-                },
-                message: "main text",
-            },
-            "a",
-        )
-        .await
-        .unwrap()
-        .0;
-    let side = client
-        .launch(
-            Launch {
-                title: "conversation",
-                choice: &Choice {
-                    model: "talk".into(),
-                    ..Default::default()
-                },
-                message: "Hello",
-            },
-            "b",
-        )
-        .await
-        .unwrap()
-        .0;
-    assert!(matches!(
-        client.wait(&side).await.unwrap(),
-        Update::Approval
-    ));
-    assert!(matches!(client.wait(&side).await.unwrap(),Update::Complete(x) if x=="Final"));
-    assert_eq!(
-        client.send(&side.thread, "next", "c").await.unwrap().id,
-        "again"
-    );
-    assert_eq!(client.latest(&main.thread).await.unwrap().id, "direct");
+    let choice = Choice {
+        model: "tools".into(),
+        ..Default::default()
+    };
+    let launch = |message| Launch {
+        title: "Delulu Dive",
+        choice: &choice,
+        message,
+    };
+    let main = client.launch(launch("Hello"), "a").await.unwrap().0;
+    let side = client.launch(launch("Again"), "b").await.unwrap().0;
+    let progress = client.wait(&side).await.unwrap();
+    assert_eq!(progress.update, Update::Approval);
+    assert_eq!(progress.said[0].text, "Earlier");
+    let progress = client.wait(&side).await.unwrap();
+    assert_eq!(progress.update, Update::Complete);
+    assert_eq!(progress.said.last().unwrap().text, "Final");
+    let next = client.send(&side.thread, "next", "c").await.unwrap();
+    assert_eq!(next.id, "again");
+    assert!(client.withdraw(&next).await.unwrap());
     client.interrupt(&main).await.unwrap();
     client.revoke().await;
     server.await.unwrap();

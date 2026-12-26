@@ -24,12 +24,7 @@ const providers: DiveSnapshot["providers"] = [
   },
 ];
 const profile = {
-  conversation: {
-    instance: "north",
-    model: "swift",
-    options: { effort: "low" },
-  },
-  action: { instance: "north", model: "deep", options: {} },
+  choice: { instance: "north", model: "swift", options: { effort: "low" } },
   pauseMs: 1200,
 };
 const endpoint = "http://127.0.0.1:5133/mcp";
@@ -53,18 +48,17 @@ const base: DiveSnapshot = {
   restoring: false,
   keyring: true,
   endpoint,
-  main: null,
-  companion: null,
+  thread: null,
   busy: false,
+  waiting: 0,
+  note: "",
+  question: false,
   asked: "",
-  companionBusy: false,
   continuous: false,
   paused: false,
   providers,
   profile,
   messages: [],
-  mainApproval: false,
-  companionApproval: false,
   card: null,
 };
 const away: Partial<DiveSnapshot> = {
@@ -131,14 +125,21 @@ const states: Record<string, Partial<DiveSnapshot>> = {
   ready: open,
   recording: { ...open, phase: "listening" },
   listening: live,
-  working: { ...live, phase: "working", busy: true, messages: job },
+  working: {
+    ...live,
+    phase: "working",
+    busy: true,
+    waiting: 2,
+    note: "Finding the release notes",
+    messages: job,
+  },
   chat: { ...live, messages: chat },
   paused: { ...live, paused: true, messages: chat },
   question: {
     ...live,
     phase: "attention",
     busy: true,
-    mainApproval: true,
+    question: true,
     messages: job,
   },
   error: {
@@ -185,8 +186,9 @@ export function mockDive(
         continuous: false,
         paused: false,
         busy: false,
-        companionBusy: false,
-        mainApproval: false,
+        waiting: 0,
+        note: "",
+        question: false,
         messages: [],
         transcript: "",
         asked: "",
@@ -208,11 +210,17 @@ export function mockDive(
       break;
     case "cancel":
       set({ continuous: false, paused: false });
-      if (!now.busy && !now.companionBusy) set({ phase: "idle" });
+      if (!now.busy) set({ phase: "idle" });
       break;
     case "halt":
       clearTimeout(work);
-      set({ busy: false, mainApproval: false, phase: rest() });
+      set({
+        busy: false,
+        waiting: 0,
+        note: "",
+        question: false,
+        phase: rest(),
+      });
       break;
     case "review":
     case "reopen":
@@ -281,7 +289,7 @@ export function mockDive(
       }
       set({
         phase: "thinking",
-        companionBusy: true,
+        busy: true,
         messages: [
           ...now.messages,
           { user: true, text: request.text, card: null },
@@ -289,7 +297,7 @@ export function mockDive(
       });
       later(1500, () => ({
         phase: rest(),
-        companionBusy: false,
+        busy: false,
         messages: [
           ...now.messages,
           { user: false, text: "Sure. Here’s what I found.", card: null },
